@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0f2a44">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Dolomiti 3D Ski Map</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="map"></div>
+
+  <header class="brand">
+    <span class="brand-mark">▲</span>
+    <span>Dolomiti 3D</span>
+  </header>
+
+  <div class="toolbar">
+    <button id="btn-style" class="tool" title="Switch between satellite and map">Map</button>
+    <button id="btn-3d" class="tool" title="Toggle 3D terrain">2D</button>
+  </div>
+
+  <button id="on-chip" class="on-chip" hidden></button>
+
+  <div class="legend" id="legend">
+    <span><i style="background:var(--easy)"></i>Easy</span>
+    <span><i style="background:var(--intermediate)"></i>Intermediate</span>
+    <span><i style="background:var(--advanced)"></i>Difficult</span>
+    <span><i class="dash" style="background:var(--freeride)"></i>Freeride</span>
+    <span><i class="lift"></i>Lift</span>
+  </div>
+
+  <aside id="sheet" class="sheet" aria-hidden="true">
+    <button id="sheet-close" class="sheet-close" aria-label="Close">×</button>
+    <div id="sheet-body"></div>
+  </aside>
+
+  <div id="loading" class="loading">Loading trails…</div>
+
+  <script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
