@@ -1,23 +1,27 @@
-/* Dolomiti 3D ski map: terrain, trails, lifts, details on tap, live location. */
+/* Dolomiti 3D ski map: terrain, trails, lifts, details on tap, live location, search. */
 (() => {
   'use strict';
 
+  // Trail colors use the North American convention (green / blue / black).
+  // Italian piste signs are blue / red / black; the details panel names the official sign color.
   const COLORS = {
-    novice: '#2e9e45',
-    easy: '#1f6fd1',
-    intermediate: '#d7262b',
-    advanced: '#111111',
-    expert: '#111111',
-    extreme: '#111111',
-    freeride: '#f08c00',
-    unknown: '#888888',
+    novice: '#3f9a5a',
+    easy: '#3f9a5a',
+    intermediate: '#3b7fc4',
+    advanced: '#222b33',
+    expert: '#222b33',
+    extreme: '#222b33',
+    freeride: '#e08a2c',
+    unknown: '#8a8f94',
   };
+  const LIFT_COLOR = '#c8462f';
+  const SYMBOL = { novice: '●', easy: '●', intermediate: '■', advanced: '◆', expert: '◆◆', extreme: '◆◆', freeride: '▲' };
   const DIFF_LABEL = {
-    novice: 'Beginner',
-    easy: 'Easy (blue)',
-    intermediate: 'Intermediate (red)',
-    advanced: 'Difficult (black)',
-    expert: 'Expert (black)',
+    novice: 'Beginner (blue piste)',
+    easy: 'Easy (blue piste)',
+    intermediate: 'Intermediate (red piste)',
+    advanced: 'Difficult (black piste)',
+    expert: 'Expert (black piste)',
     extreme: 'Extreme',
     freeride: 'Freeride / ski route',
     unknown: 'Difficulty unknown',
@@ -29,6 +33,22 @@
   };
   const TERRAIN_EXAGGERATION = 1.3;
   const START = { center: [11.80, 46.53], zoom: 11.3, pitch: 62, bearing: -25 }; // Sella Ronda
+
+  // Painted winter palette for the default "Map" view.
+  const PAINT = {
+    paper: '#f4f1ea',
+    snow: '#f8f8f5',
+    shadow: '#7f91a6',
+    accent: '#a9b8c8',
+    forest: '#7f9e82',
+    forestDark: '#5f7f66',
+    rock: '#ddd9d1',
+    water: '#b4c9d6',
+    road: '#d6c6ae',
+    town: '#ebe3d6',
+    ink: '#2f4a3a',
+    peak: '#5b4c3c',
+  };
 
   const diffColor = ['match', ['get', 'difficulty'],
     'novice', COLORS.novice, 'easy', COLORS.easy, 'intermediate', COLORS.intermediate,
@@ -65,35 +85,45 @@
       lifts: { type: 'geojson', data: 'data/lifts.geojson' },
     },
     terrain: { source: 'dem', exaggeration: TERRAIN_EXAGGERATION },
+    // Soft, hazy winter sky that fades into the paper color.
     sky: {
-      'sky-color': '#6fa8dc', 'horizon-color': '#dbe9f6', 'fog-color': '#ffffff',
-      'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.8, 'atmosphere-blend': 0.6,
+      'sky-color': '#c3d2de', 'horizon-color': PAINT.paper, 'fog-color': PAINT.paper,
+      'sky-horizon-blend': 0.7, 'horizon-fog-blend': 0.8, 'fog-ground-blend': 0.7, 'atmosphere-blend': 0.4,
     },
     layers: [
-      { id: 'bg', type: 'background', paint: { 'background-color': '#f3f5f2' } },
+      { id: 'bg', type: 'background', paint: { 'background-color': PAINT.snow } },
 
-      // "Map" mode base: landcover, water, hillshade, roads.
-      { id: 'map-wood', type: 'fill', source: 'omt', 'source-layer': 'landcover', filter: ['==', ['get', 'class'], 'wood'],
-        paint: { 'fill-color': '#cfe3c6', 'fill-opacity': 0.8 } },
-      { id: 'map-rock', type: 'fill', source: 'omt', 'source-layer': 'landcover', filter: ['in', ['get', 'class'], ['literal', ['rock', 'ice']]],
-        paint: { 'fill-color': '#ebe8e4' } },
+      // "Map" view (default): snow-covered terrain, sage forests, blue-gray shading.
+      { id: 'map-town', type: 'fill', source: 'omt', 'source-layer': 'landuse',
+        filter: ['in', ['get', 'class'], ['literal', ['residential', 'commercial', 'industrial', 'retail']]],
+        paint: { 'fill-color': PAINT.town, 'fill-opacity': 0.9 } },
+      { id: 'map-rock', type: 'fill', source: 'omt', 'source-layer': 'landcover', filter: ['in', ['get', 'class'], ['literal', ['rock', 'sand']]],
+        paint: { 'fill-color': PAINT.rock, 'fill-opacity': 0.75 } },
       { id: 'map-hillshade', type: 'hillshade', source: 'hillshadeDem',
-        paint: { 'hillshade-exaggeration': 0.55, 'hillshade-shadow-color': '#3d4a5c', 'hillshade-highlight-color': '#ffffff' } },
-      { id: 'map-water', type: 'fill', source: 'omt', 'source-layer': 'water', paint: { 'fill-color': '#a9cfee' } },
+        paint: {
+          'hillshade-exaggeration': 0.6, 'hillshade-shadow-color': PAINT.shadow,
+          'hillshade-highlight-color': '#ffffff', 'hillshade-accent-color': PAINT.accent,
+          'hillshade-illumination-direction': 315,
+        } },
+      // Forests sit above the shading, semi-opaque, so they read as painted sage patches.
+      { id: 'map-wood', type: 'fill', source: 'omt', 'source-layer': 'landcover', filter: ['==', ['get', 'class'], 'wood'],
+        paint: { 'fill-color': ['interpolate', ['linear'], ['zoom'], 10, PAINT.forest, 15, PAINT.forestDark], 'fill-opacity': 0.62, 'fill-antialias': false } },
+      { id: 'map-water', type: 'fill', source: 'omt', 'source-layer': 'water', paint: { 'fill-color': PAINT.water } },
       { id: 'map-roads', type: 'line', source: 'omt', 'source-layer': 'transportation',
-        filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk', 'primary', 'secondary', 'tertiary']]],
-        paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 0.8, 14, 3] } },
+        filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor']]],
+        paint: {
+          'line-color': PAINT.road,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 9, 0.5, 14, 2, 17, 4],
+          'line-opacity': ['interpolate', ['linear'], ['zoom'], 9, 0.6, 14, 1],
+        } },
+      { id: 'map-buildings', type: 'fill', source: 'omt', 'source-layer': 'building', minzoom: 14,
+        paint: { 'fill-color': '#c9b9a3', 'fill-outline-color': '#a8977f' } },
 
-      // "Satellite" mode base (default). Hidden in map mode.
-      { id: 'sat', type: 'raster', source: 'satellite', paint: { 'raster-saturation': -0.1, 'raster-contrast': 0.08 } },
+      // "Satellite" view. Hidden in map view.
+      { id: 'sat', type: 'raster', source: 'satellite', layout: { visibility: 'none' },
+        paint: { 'raster-saturation': -0.1, 'raster-contrast': 0.08 } },
 
-      // Lifts
-      { id: 'lift-casing', type: 'line', source: 'lifts',
-        paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 15, 4.5], 'line-opacity': 0.8 } },
-      { id: 'lift-line', type: 'line', source: 'lifts',
-        paint: { 'line-color': '#222', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.8, 15, 2] } },
-
-      // Runs: white casing so black and red read on dark rock.
+      // Runs: light casing so dark lines read on rock and forest.
       { id: 'run-casing', type: 'line', source: 'runs', layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: { 'line-color': '#ffffff', 'line-opacity': 0.85, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.2, 13, 4.5, 16, 9] } },
       { id: 'run-line', type: 'line', source: 'runs', layout: { 'line-join': 'round', 'line-cap': 'round' },
@@ -102,15 +132,23 @@
       { id: 'run-freeride', type: 'line', source: 'runs', filter: ['==', ['get', 'difficulty'], 'freeride'],
         paint: { 'line-color': COLORS.freeride, 'line-dasharray': [2, 1.5], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.2, 13, 2.6, 16, 6] } },
 
+      // Lifts drawn above runs so the red cables stay visible where they cross.
+      { id: 'lift-casing', type: 'line', source: 'lifts',
+        paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2, 15, 5], 'line-opacity': 0.85 } },
+      { id: 'lift-line', type: 'line', source: 'lifts',
+        paint: { 'line-color': LIFT_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1, 15, 2.4] } },
+
       // Selection highlight (filter updated on tap).
       { id: 'selected-glow', type: 'line', source: 'runs', filter: ['==', ['get', 'id'], ''],
         layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': '#ffe14d', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 7, 16, 16], 'line-opacity': 0.9, 'line-blur': 1 } },
+        paint: { 'line-color': '#ffd84d', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 7, 16, 16], 'line-opacity': 0.9, 'line-blur': 1 } },
       { id: 'selected-lift', type: 'line', source: 'lifts', filter: ['==', ['get', 'id'], ''],
-        paint: { 'line-color': '#ffe14d', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 6, 16, 12], 'line-opacity': 0.9 } },
+        paint: { 'line-color': '#ffd84d', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 6, 16, 12], 'line-opacity': 0.9 } },
       { id: 'selected-line', type: 'line', source: 'runs', filter: ['==', ['get', 'id'], ''],
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: { 'line-color': diffColor, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.5, 16, 7] } },
+      { id: 'selected-lift-line', type: 'line', source: 'lifts', filter: ['==', ['get', 'id'], ''],
+        paint: { 'line-color': LIFT_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2, 16, 4] } },
 
       // Invisible fat lines so trails are easy to tap with a finger.
       { id: 'run-hit', type: 'line', source: 'runs', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 22 } },
@@ -125,7 +163,7 @@
             ['coalesce', ['get', 'name:it'], ['get', 'name']]],
           'text-font': FONT_REG, 'text-size': 12, 'text-anchor': 'bottom', 'text-offset': [0, -0.3],
         },
-        paint: { 'text-color': '#3b2f20', 'text-halo-color': 'rgba(255,255,255,0.9)', 'text-halo-width': 1.4 } },
+        paint: { 'text-color': PAINT.peak, 'text-halo-color': 'rgba(255,255,255,0.9)', 'text-halo-width': 1.4 } },
       { id: 'places', type: 'symbol', source: 'omt', 'source-layer': 'place',
         // Towns always; villages only once zoomed in, to keep the overview readable.
         filter: ['any',
@@ -136,13 +174,13 @@
           'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name:it'], ['get', 'name']],
           'text-font': FONT, 'text-size': ['interpolate', ['linear'], ['zoom'], 9, 11, 14, 15],
         },
-        paint: { 'text-color': '#0f2a44', 'text-halo-color': '#fff', 'text-halo-width': 1.6 } },
+        paint: { 'text-color': PAINT.ink, 'text-halo-color': PAINT.paper, 'text-halo-width': 1.8 } },
       { id: 'lift-label', type: 'symbol', source: 'lifts', minzoom: 13,
         layout: {
           'symbol-placement': 'line', 'text-field': ['coalesce', ['get', 'name'], ['get', 'ref'], ''],
           'text-font': FONT_REG, 'text-size': 11, 'text-offset': [0, -0.8], 'symbol-spacing': 400,
         },
-        paint: { 'text-color': '#222', 'text-halo-color': '#fff', 'text-halo-width': 1.4 } },
+        paint: { 'text-color': '#8f2f1f', 'text-halo-color': '#fff', 'text-halo-width': 1.4 } },
       { id: 'run-label', type: 'symbol', source: 'runs', minzoom: 12.5,
         layout: {
           'symbol-placement': 'line',
@@ -153,7 +191,7 @@
           'symbol-spacing': 300, 'text-max-angle': 35,
         },
         paint: {
-          'text-color': ['match', ['get', 'difficulty'], ['advanced', 'expert', 'extreme'], '#111', diffColor],
+          'text-color': diffColor,
           'text-halo-color': '#ffffff', 'text-halo-width': 1.8,
         } },
     ],
@@ -180,8 +218,8 @@
   map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
 
   // ---------- Base layer + 2D/3D toggles ----------
-  const MAP_LAYERS = ['map-wood', 'map-rock', 'map-hillshade', 'map-water', 'map-roads'];
-  let satellite = true;
+  const MAP_LAYERS = ['map-town', 'map-rock', 'map-wood', 'map-hillshade', 'map-water', 'map-roads', 'map-buildings'];
+  let satellite = false;
   const btnStyle = document.getElementById('btn-style');
   const btn3d = document.getElementById('btn-3d');
 
@@ -222,8 +260,8 @@
     const area = `M${pad},${h - pad} L${pts.join(' L')} L${w - pad},${h - pad} Z`;
     return `<div class="d-profile">
       <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Elevation profile">
-        <path d="${area}" fill="#cfe0f2"/>
-        <polyline points="${pts.join(' ')}" fill="none" stroke="#1f6fd1" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        <path d="${area}" fill="#dde6ee"/>
+        <polyline points="${pts.join(' ')}" fill="none" stroke="#2f4a3a" stroke-width="2" vector-effect="non-scaling-stroke"/>
       </svg>
       <div class="cap"><span>Top ${hi} m</span><span>Elevation profile</span><span>Bottom ${lo} m</span></div>
     </div>`;
@@ -245,9 +283,10 @@
     if (p.snowmaking) tags.push('Snowmaking');
     if (p.lit) tags.push('Night skiing');
     if (p.superski === false) tags.push('Not on Superski pass');
+    for (const r of routesOf(p)) tags.push(r);
     return `
       <div class="d-head">
-        <div class="d-badge" style="background:${color}">${p.ref ? esc(p.ref) : '⛷'}</div>
+        <div class="d-badge" style="background:${color}">${p.ref ? esc(p.ref) : (SYMBOL[p.difficulty] || '•')}</div>
         <div><div class="d-title">${esc(title)}</div><div class="d-sub">${sub}</div></div>
       </div>
       <div class="d-grid">${stats.join('')}</div>
@@ -274,7 +313,7 @@
     if (p.superski === false) tags.push('Not on Superski pass');
     return `
       <div class="d-head">
-        <div class="d-badge" style="background:#222">${p.ref ? esc(p.ref) : '🚡'}</div>
+        <div class="d-badge" style="background:${LIFT_COLOR}">${p.ref ? esc(p.ref) : '🚡'}</div>
         <div><div class="d-title">${esc(title)}</div><div class="d-sub">${sub}</div></div>
       </div>
       <div class="d-grid">${stats.join('')}</div>
@@ -282,17 +321,48 @@
       <div class="d-note">Lift data from OpenSkiMap / OpenStreetMap.</div>`;
   }
 
-  // GeoJSON sources stringify nested arrays in rendered features, so parse the profile back.
+  // GeoJSON sources stringify nested arrays in rendered features, so parse them back.
   function props(f) {
     const p = { ...f.properties };
-    if (typeof p.profile === 'string') { try { p.profile = JSON.parse(p.profile); } catch { delete p.profile; } }
+    for (const k of ['profile', 'routes']) {
+      if (typeof p[k] === 'string') { try { p[k] = JSON.parse(p[k]); } catch { delete p[k]; } }
+    }
     return p;
+  }
+  const routesOf = (p) => (Array.isArray(p.routes) ? p.routes : []);
+
+  // A whole ski tour (e.g. Sella Ronda orange): highlight every run on it.
+  const routeFilter = (name) => ['in', name, ['coalesce', ['get', 'routes'], ['literal', []]]];
+  function selectRoute(g) {
+    map.setFilter('selected-glow', routeFilter(g.name));
+    map.setFilter('selected-line', routeFilter(g.name));
+    map.setFilter('selected-lift', ['==', ['get', 'id'], '']);
+    map.setFilter('selected-lift-line', ['==', ['get', 'id'], '']);
+    const counts = {};
+    for (const d of g.difficulties) counts[d] = (counts[d] || 0) + 1;
+    const mix = ['easy', 'intermediate', 'advanced']
+      .map((d) => [d, (counts[d] || 0) + (d === 'easy' ? counts.novice || 0 : 0) + (d === 'advanced' ? (counts.expert || 0) : 0)])
+      .filter(([, n]) => n)
+      .map(([d, n]) => `<span><i class="mix-dot" style="background:${COLORS[d]}"></i>${n} ${d === 'advanced' ? 'difficult' : d}</span>`)
+      .join('');
+    sheetBody.innerHTML = `
+      <div class="d-head">
+        <div class="d-badge" style="background:var(--ink)">⟳</div>
+        <div><div class="d-title">${esc(g.name)}</div><div class="d-sub">Ski tour · ${g.count} run segments highlighted</div></div>
+      </div>
+      <div class="d-grid">${stat(g.count, 'Segments')}${stat(`${g.maxTop} m`, 'Highest')}${stat(`${g.minBottom} m`, 'Lowest')}</div>
+      <div class="d-tags">${mix}</div>
+      <div class="d-note">Highlighted runs are the downhill parts of the tour; ride the lifts that connect them. Tour membership comes from OpenStreetMap ski route data.</div>`;
+    sheet.classList.add('open');
+    sheet.setAttribute('aria-hidden', 'false');
+    sheet.scrollTop = 0;
   }
 
   function select(kind, p) {
     map.setFilter('selected-glow', ['==', ['get', 'id'], kind === 'run' ? p.id : '']);
     map.setFilter('selected-line', ['==', ['get', 'id'], kind === 'run' ? p.id : '']);
     map.setFilter('selected-lift', ['==', ['get', 'id'], kind === 'lift' ? p.id : '']);
+    map.setFilter('selected-lift-line', ['==', ['get', 'id'], kind === 'lift' ? p.id : '']);
     sheetBody.innerHTML = kind === 'run' ? runHtml(p) : liftHtml(p);
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
@@ -302,7 +372,7 @@
   function closeSheet() {
     sheet.classList.remove('open');
     sheet.setAttribute('aria-hidden', 'true');
-    for (const id of ['selected-glow', 'selected-line', 'selected-lift']) map.setFilter(id, ['==', ['get', 'id'], '']);
+    for (const id of ['selected-glow', 'selected-line', 'selected-lift', 'selected-lift-line']) map.setFilter(id, ['==', ['get', 'id'], '']);
   }
 
   map.on('click', (e) => {
@@ -400,7 +470,7 @@
       chipTarget = best;
       const p = best.p;
       const name = p.name || p.ref || (best.kind === 'lift' ? 'Lift' : 'Unnamed run');
-      const color = best.kind === 'lift' ? '#222' : (COLORS[p.difficulty] || COLORS.unknown);
+      const color = best.kind === 'lift' ? LIFT_COLOR : (COLORS[p.difficulty] || COLORS.unknown);
       const prefix = best.kind === 'lift' ? 'On lift' : 'On';
       chip.innerHTML = `<span class="dot" style="background:${color}"></span>${prefix}: ${esc(p.ref && p.name ? `${p.ref} ${p.name}` : name)}`;
       chip.hidden = false;
@@ -418,6 +488,209 @@
     }
   });
 
+  // ---------- Search: trails and lifts (offline), places (online via Photon) ----------
+  const searchInput = document.getElementById('search');
+  const searchClear = document.getElementById('search-clear');
+  const resultsEl = document.getElementById('results');
+  let searchGroups = []; // one entry per named trail/lift per ski area
+  let searchRoutes = []; // ski tours such as the Sella Ronda
+  let results = [];
+  let placeMarker = null;
+  let photonTimer = null;
+  let photonAbort = null;
+  // Bias place search to the Dolomites region.
+  const PHOTON_BBOX = '10.9,45.9,12.9,47.1';
+
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+  function buildSearch(items) {
+    const groups = new Map();
+    for (const it of items) {
+      const p = it.p;
+      if (!p.name && !p.ref) continue;
+      // Unnamed tour connectors carry the tour's name; the tour result covers them.
+      if (!p.ref && routesOf(p).includes(p.name)) continue;
+      const key = `${it.kind}|${p.name || ''}|${p.ref || ''}|${p.area || ''}`;
+      let g = groups.get(key);
+      if (!g) {
+        g = { kind: it.kind, p, bbox: [...it.bbox], len: 0, text: norm(`${p.ref || ''} ${p.name || ''}`) };
+        groups.set(key, g);
+      }
+      // Show details of the longest segment; zoom to the whole trail.
+      if ((p.length || 0) > g.len) { g.len = p.length || 0; g.p = p; }
+      g.bbox = [Math.min(g.bbox[0], it.bbox[0]), Math.min(g.bbox[1], it.bbox[1]), Math.max(g.bbox[2], it.bbox[2]), Math.max(g.bbox[3], it.bbox[3])];
+    }
+    // Ski tours (Sella Ronda etc.) as their own search results.
+    const routes = new Map();
+    for (const it of items) {
+      if (it.kind !== 'run') continue;
+      for (const name of routesOf(it.p)) {
+        let r = routes.get(name);
+        if (!r) { r = { name, bbox: [...it.bbox], count: 0, maxTop: 0, minBottom: 9999, difficulties: [] }; routes.set(name, r); }
+        r.count++;
+        r.maxTop = Math.max(r.maxTop, it.p.top || 0);
+        if (it.p.bottom) r.minBottom = Math.min(r.minBottom, it.p.bottom);
+        r.difficulties.push(it.p.difficulty);
+        r.bbox = [Math.min(r.bbox[0], it.bbox[0]), Math.min(r.bbox[1], it.bbox[1]), Math.max(r.bbox[2], it.bbox[2]), Math.max(r.bbox[3], it.bbox[3])];
+      }
+    }
+    searchRoutes = [...routes.values()].map((r) => ({ ...r, text: norm(r.name).replace(/sella ronda/, 'sella ronda sellaronda') }));
+    return [...groups.values()];
+  }
+
+  function localMatches(q) {
+    const nq = norm(q).trim();
+    if (!nq) return [];
+    const scored = [];
+    for (const g of searchGroups) {
+      const name = norm(g.p.name);
+      const ref = norm(g.p.ref);
+      let score = -1;
+      if (ref && ref === nq) score = 0;
+      else if (name.startsWith(nq)) score = 1;
+      else if (name.split(/[\s\-'/]+/).some((w) => w.startsWith(nq))) score = 2;
+      else if (g.text.includes(nq)) score = 3;
+      if (score >= 0) scored.push({ score, g });
+    }
+    scored.sort((a, b) => a.score - b.score || b.g.len - a.g.len);
+    const tours = searchRoutes.filter((r) => r.text.includes(nq) || nq.split(' ').every((w) => r.text.includes(w)))
+      .slice(0, 4).map((r) => ({ type: 'route', g: r }));
+    return [...tours, ...scored.slice(0, 8).map(({ g }) => ({ type: g.kind, g }))];
+  }
+
+  function resultHtml(r, i) {
+    if (r.type === 'route') {
+      return `<li role="option" data-i="${i}"><span class="r-icon" style="background:var(--ink)">⟳</span>
+        <span class="r-text"><b>${esc(r.g.name)}</b><small>Ski tour · highlight whole route</small></span></li>`;
+    }
+    if (r.type === 'place') {
+      return `<li role="option" data-i="${i}"><span class="r-icon r-place">⌖</span>
+        <span class="r-text"><b>${esc(r.name)}</b><small>${esc(r.sub)}</small></span></li>`;
+    }
+    const p = r.g.p;
+    const isRun = r.type === 'run';
+    const color = isRun ? (COLORS[p.difficulty] || COLORS.unknown) : LIFT_COLOR;
+    const title = p.name || (isRun ? `Run ${p.ref}` : `Lift ${p.ref}`);
+    const kind = isRun ? (DIFF_LABEL[p.difficulty] || 'Run').replace(/ \(.*\)/, ' run') : (LIFT_LABEL[p.liftType] || 'Lift');
+    const sub = [kind, p.area].filter(Boolean).join(' · ');
+    return `<li role="option" data-i="${i}"><span class="r-icon" style="background:${color}">${p.ref ? esc(p.ref) : ''}</span>
+      <span class="r-text"><b>${esc(title)}</b><small>${esc(sub)}</small></span></li>`;
+  }
+
+  function renderResults(status) {
+    const items = results.map(resultHtml).join('');
+    const foot = status ? `<li class="r-status">${esc(status)}</li>` : '';
+    resultsEl.innerHTML = items + foot;
+    resultsEl.hidden = !items && !foot;
+  }
+
+  function placeSub(pr) {
+    const kind = pr.osm_value && pr.osm_value !== 'yes' ? pr.osm_value.replace(/_/g, ' ') : pr.osm_key;
+    return [kind && kind[0].toUpperCase() + kind.slice(1), pr.city || pr.town || pr.village || pr.county, pr.country]
+      .filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ');
+  }
+
+  async function searchPlaces(q, local) {
+    if (photonAbort) photonAbort.abort();
+    photonAbort = new AbortController();
+    const c = map.getCenter();
+    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en`
+      + `&lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}&bbox=${PHOTON_BBOX}`;
+    try {
+      const res = await fetch(url, { signal: photonAbort.signal });
+      const data = await res.json();
+      if (searchInput.value.trim() !== q) return;
+      const places = (data.features || []).map((f) => ({
+        type: 'place',
+        name: f.properties.name || f.properties.street || q,
+        sub: placeSub(f.properties),
+        center: f.geometry.coordinates,
+        extent: f.properties.extent, // [west, north, east, south]
+      }));
+      results = [...local, ...places];
+      renderResults(results.length ? '' : 'No matches');
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      results = local;
+      renderResults(local.length ? '' : 'Place search needs an internet connection');
+    }
+  }
+
+  function onSearchInput() {
+    const q = searchInput.value.trim();
+    searchClear.hidden = !searchInput.value;
+    clearTimeout(photonTimer);
+    if (!q) { results = []; renderResults(''); return; }
+    const local = localMatches(q);
+    results = local;
+    const online = navigator.onLine !== false;
+    if (q.length >= 3 && online) {
+      renderResults(local.length ? '' : 'Searching places…');
+      photonTimer = setTimeout(() => searchPlaces(q, local), 300);
+    } else {
+      renderResults(local.length ? '' : (online ? 'Keep typing…' : 'Offline: only trails and lifts can be searched'));
+    }
+  }
+
+  function frameBbox([w, s, e, n]) {
+    // Frame the area in the part of the screen the details panel leaves free.
+    const phone = window.innerWidth < 760;
+    const cam = map.cameraForBounds([[w, s], [e, n]], {
+      padding: phone ? { top: 130, bottom: window.innerHeight * 0.6 + 20, left: 30, right: 30 }
+                     : { top: 110, bottom: 60, left: 60, right: 440 },
+      bearing: map.getBearing(), pitch: 0,
+    });
+    const zoom = Math.min(15.5, (cam ? cam.zoom : 14) - 0.3);
+    const offset = phone ? [0, -window.innerHeight * 0.22] : [-190, 0];
+    map.flyTo({ center: [(w + e) / 2, (s + n) / 2], zoom, offset, pitch: map.getPitch() || 0, bearing: map.getBearing(), essential: true });
+  }
+
+  function chooseResult(r) {
+    resultsEl.hidden = true;
+    searchInput.blur();
+    // Drop any place search still in flight so it cannot reopen the list.
+    clearTimeout(photonTimer);
+    if (photonAbort) photonAbort.abort();
+    if (r.type === 'route') {
+      frameBbox(r.g.bbox);
+      selectRoute(r.g);
+      return;
+    }
+    if (r.type === 'place') {
+      closeSheet();
+      if (placeMarker) placeMarker.remove();
+      placeMarker = new maplibregl.Marker({ color: LIFT_COLOR }).setLngLat(r.center).addTo(map);
+      if (r.extent && r.extent[0] !== r.extent[2]) {
+        map.fitBounds([[r.extent[0], r.extent[3]], [r.extent[2], r.extent[1]]], { padding: 60, maxZoom: 15.5, pitch: map.getPitch() });
+      } else {
+        map.flyTo({ center: r.center, zoom: 15, essential: true });
+      }
+      return;
+    }
+    frameBbox(r.g.bbox);
+    select(r.type, r.g.p);
+  }
+
+  searchInput.addEventListener('input', onSearchInput);
+  searchInput.addEventListener('focus', () => { if (searchInput.value.trim()) onSearchInput(); });
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && results.length) { e.preventDefault(); chooseResult(results[0]); }
+    if (e.key === 'Escape') { resultsEl.hidden = true; searchInput.blur(); }
+  });
+  resultsEl.addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-i]');
+    if (li) chooseResult(results[Number(li.dataset.i)]);
+  });
+  searchClear.addEventListener('click', () => {
+    searchInput.value = '';
+    searchClear.hidden = true;
+    results = [];
+    renderResults('');
+    if (placeMarker) { placeMarker.remove(); placeMarker = null; }
+    searchInput.focus();
+  });
+  map.on('movestart', (e) => { if (e.originalEvent) resultsEl.hidden = true; });
+
   // ---------- Startup ----------
   map.on('load', () => {
     applyBase();
@@ -426,7 +699,7 @@
     document.getElementById('loading').classList.add('hidden');
     map.off('idle', once);
   });
-  buildIndex().then((items) => { index = items; }).catch((err) => console.error('Index build failed', err));
+  buildIndex().then((items) => { index = items; searchGroups = buildSearch(items); }).catch((err) => console.error('Index build failed', err));
 
   // Expose for debugging in the console.
   window.skimap = map;

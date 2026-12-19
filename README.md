@@ -1,6 +1,10 @@
 # Dolomiti 3D Ski Map
 
-A phone-friendly web map of the Dolomiti Superski area: 3D terrain, color-coded runs and lifts with names, tap-for-details (length, vertical, slope, elevation profile), and live "you are here" location with an "On: <trail>" indicator.
+A phone-friendly web map of the Dolomiti Superski area: 3D terrain in a painted winter style (or satellite), runs colored green/blue/black (North American convention) with red lifts, tap-for-details (length, vertical, slope, elevation profile, ski tours), live "you are here" location with an "On: <trail>" indicator, and search.
+
+Search finds trails, lifts and ski tours such as the Sella Ronda offline, from the bundled data, and villages, hotels and huts online through [Photon](https://photon.komoot.io) (OpenStreetMap geocoder).
+
+Live at https://ncalex28.github.io/dolomiti-3d/
 
 ## Run locally
 
@@ -29,7 +33,8 @@ python tools/extract_superski.py runs.geojson.gz lifts.geojson.gz
 - Runs and lifts: OpenSkiMap, © OpenStreetMap contributors (ODbL)
 - Terrain: Mapterhorn
 - Satellite imagery: Esri World Imagery
-- Labels, roads, water: OpenFreeMap / OpenStreetMap
+- Labels, roads, water, forests: OpenFreeMap / OpenStreetMap
+- Place search: Photon by komoot
 
 ## Testing without GPS
 

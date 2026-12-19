@@ -122,6 +122,61 @@ def elevation_stats(lines, props):
     return stats
 
 
+# Ski tours (route relations) whose names OpenSkiMap merges into each run's name.
+# Several language variants map to one readable tag.
+ROUTE_TAGS = {
+    "sellaronda verde": "Sella Ronda green (counterclockwise)",
+    "sellaronda grün": "Sella Ronda green (counterclockwise)",
+    "sellaronda arancione": "Sella Ronda orange (clockwise)",
+    "sellaronda orange": "Sella Ronda orange (clockwise)",
+    "sellaronda arancione alternativa": "Sella Ronda orange (clockwise), alternative",
+    "sellaronda orange alternative": "Sella Ronda orange (clockwise), alternative",
+    "sellaronda verde alternativa": "Sella Ronda green (counterclockwise), alternative",
+    "sellaronda grün alternative": "Sella Ronda green (counterclockwise), alternative",
+}
+ROUTE_PREFIXES = {
+    "gebirgsjäger - grande guerra ccw": "Great War ski tour (counterclockwise)",
+    "gebirgsjäger-skitour entgegen": "Great War ski tour (counterclockwise)",
+    "first world war ski tour counterclockwise": "Great War ski tour (counterclockwise)",
+    "grande guerra in senso antiorario": "Great War ski tour (counterclockwise)",
+    "gebirgsjäger - grande guerra cw": "Great War ski tour (clockwise)",
+    "gebirgsjäger-skitour im uhrzeigersinn": "Great War ski tour (clockwise)",
+    "first world war ski tour clockwise": "Great War ski tour (clockwise)",
+    "grande guerra in senso orario": "Great War ski tour (clockwise)",
+}
+# A name part shared by at least this many runs is treated as a tour, not the run's own name.
+ROUTE_MIN_RUNS = 8
+
+
+def split_names(runs):
+    """Separate each run's own name from the tour names merged into it."""
+    from collections import Counter
+
+    parts_of = [[x.strip() for x in (r["properties"].get("name") or "").split(", ") if x.strip()] for r in runs]
+    freq = Counter(x for parts in parts_of for x in set(parts))
+    for r, parts in zip(runs, parts_of):
+        if len(parts) < 2:
+            continue
+        own, routes = [], []
+        for x in parts:
+            key = x.lower()
+            tag = ROUTE_TAGS.get(key) or next((v for k, v in ROUTE_PREFIXES.items() if key.startswith(k)), None)
+            if tag:
+                routes.append(tag)
+            elif freq[x] >= ROUTE_MIN_RUNS:
+                routes.append(x)
+            else:
+                own.append(x)
+        props = r["properties"]
+        if own:
+            props["name"] = own[0]
+        elif routes:
+            # A pure tour connector: name it after its first tour.
+            props["name"] = routes[0]
+        if routes:
+            props["routes"] = list(dict.fromkeys(routes))
+
+
 def extract_runs(path):
     feats = []
     for f in iter_features(path):
@@ -166,6 +221,7 @@ def extract_runs(path):
             else {"type": "MultiLineString", "coordinates": round_coords(lines)}
         )
         feats.append({"type": "Feature", "geometry": geom, "properties": props})
+    split_names(feats)
     return feats
 
 
