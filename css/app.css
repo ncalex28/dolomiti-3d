@@ -128,6 +128,17 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-syst
 }
 
 .d-head { display: flex; align-items: center; gap: 10px; padding-right: 40px; }
+
+/* Pull handle: tap or swipe to shrink the panel to its title line and see the map. */
+.sheet-handle {
+  display: block; width: calc(100% + 36px); height: 24px; margin: -16px -18px 2px; padding: 0;
+  border: 0; background: none; cursor: pointer; touch-action: none;
+}
+.sheet-handle i { display: block; width: 42px; height: 5px; border-radius: 3px; background: #cbc2b2; margin: 0 auto; }
+.sheet.collapsed { overflow: hidden; }
+.sheet.collapsed #sheet-body > :not(.d-head) { display: none; }
+.sheet.collapsed .d-head { cursor: pointer; }
+.sheet.collapsed .d-sub::after { content: " · tap to expand"; color: var(--ink-soft); }
 .d-badge {
   min-width: 38px; height: 38px; padding: 0 8px; border-radius: 10px;
   display: flex; align-items: center; justify-content: center;
@@ -158,6 +169,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-syst
 .maplibregl-ctrl-attrib { background: rgba(244, 241, 234, 0.85) !important; }
 @media (max-width: 759px) {
   .sheet { z-index: 7; }
+  /* The legend would peek out behind the panel; hide it while a panel is open. */
+  body:has(.sheet.open) .legend { display: none; }
 }
 .mix-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
 

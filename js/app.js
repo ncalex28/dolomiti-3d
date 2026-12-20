@@ -296,6 +296,32 @@
   const sheetBody = document.getElementById('sheet-body');
   document.getElementById('sheet-close').addEventListener('click', closeSheet);
 
+  // Collapse the panel to its title line (tap the handle or title, or swipe), so the map can be explored.
+  const sheetHandle = document.getElementById('sheet-handle');
+  function setCollapsed(collapsed, reframe = true) {
+    if (sheet.classList.contains('collapsed') === collapsed) return;
+    sheet.classList.toggle('collapsed', collapsed);
+    sheetHandle.setAttribute('aria-expanded', String(!collapsed));
+    sheet.scrollTop = 0;
+    // Re-frame the route for the larger (or smaller) free part of the screen.
+    if (reframe && sheet.classList.contains('routing') && route.result) frameRoute();
+  }
+  sheetHandle.addEventListener('click', () => setCollapsed(!sheet.classList.contains('collapsed')));
+  sheet.addEventListener('click', (e) => {
+    if (sheet.classList.contains('collapsed') && e.target.closest('.d-head')) setCollapsed(false);
+  });
+  let swipeY = null;
+  sheet.addEventListener('touchstart', (e) => {
+    swipeY = (e.target.closest('.sheet-handle, .d-head') && e.touches.length === 1) ? e.touches[0].clientY : null;
+  }, { passive: true });
+  sheet.addEventListener('touchend', (e) => {
+    if (swipeY == null) return;
+    const dy = e.changedTouches[0].clientY - swipeY;
+    swipeY = null;
+    if (dy > 40) setCollapsed(true);
+    else if (dy < -40) setCollapsed(false);
+  });
+
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmtLen = (m) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`);
   const stat = (v, label) => `<div class="d-stat"><b>${v}</b><span>${label}</span></div>`;
@@ -436,6 +462,7 @@
       <div class="d-grid">${stat(g.count, 'Segments')}${stat(`${g.maxTop} m`, 'Highest')}${stat(`${g.minBottom} m`, 'Lowest')}</div>
       <div class="d-tags">${mix}</div>
       <div class="d-note">Highlighted runs are the downhill parts of the tour; ride the lifts that connect them. Tour membership comes from OpenStreetMap ski route data.</div>`;
+    setCollapsed(false);
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
     sheet.scrollTop = 0;
@@ -450,12 +477,14 @@
     map.setFilter('selected-lift', ['==', ['get', 'id'], kind === 'lift' ? p.id : '']);
     map.setFilter('selected-lift-line', ['==', ['get', 'id'], kind === 'lift' ? p.id : '']);
     sheetBody.innerHTML = kind === 'run' ? runHtml(p) : kind === 'lift' ? liftHtml(p) : foodHtml(p);
+    setCollapsed(false);
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
     sheet.scrollTop = 0;
   }
 
   function closeSheet() {
+    setCollapsed(false);
     clearRoute();
     current = null;
     offlineOpen = false;
@@ -488,6 +517,8 @@
       setEnd(route.picking, hit ? endFromThing(hit.kind, hit.p) : { kind: 'point', lngLat: [e.lngLat.lng, e.lngLat.lat], label: 'Point on map' });
       return;
     }
+    // While showing directions, a tap on the map just tucks the panel away (close it with ×).
+    if (sheet.classList.contains('routing')) { setCollapsed(true, false); return; }
     if (!hit) { closeSheet(); return; }
     select(hit.kind, hit.p);
   });
@@ -872,6 +903,7 @@
       route.from = { kind: 'gps', lngLat: lastFix.lngLat, label: 'My location' };
     }
     route.picking = !route.to ? 'to' : (!route.from ? 'from' : null);
+    setCollapsed(false);
     sheet.classList.add('open', 'routing');
     sheet.setAttribute('aria-hidden', 'false');
     compute();
@@ -923,12 +955,14 @@
     drawRoute();
     placeMarkers();
     renderDirections();
-    if (route.result) {
-      const pts = route.result.steps.flatMap((s) => s.coords);
-      if (route.from.lngLat) pts.push(route.from.lngLat);
-      if (route.to.lngLat) pts.push(route.to.lngLat);
-      frameBbox(bboxOf(pts));
-    }
+    if (route.result) frameRoute();
+  }
+
+  function frameRoute() {
+    const pts = route.result.steps.flatMap((s) => s.coords);
+    if (route.from && route.from.lngLat) pts.push(route.from.lngLat);
+    if (route.to && route.to.lngLat) pts.push(route.to.lngLat);
+    frameBbox(bboxOf(pts));
   }
 
   function bboxOf(pts) {
@@ -996,6 +1030,11 @@
   function renderDirections() {
     const r = route.result;
     let body = '';
+    let summary = '';
+    if (r) {
+      const n = r.steps.filter((st) => st.type === 'lift').length;
+      summary = `${fmtTime(r.time)} · ${n} ${n === 1 ? 'lift' : 'lifts'}${route.avoidBlack ? ' · no black runs' : ''}`;
+    }
     if (r) {
       const steps = listSteps(r.steps);
       // Walks from the chosen points to the first lift/run and from the last one.
@@ -1015,7 +1054,7 @@
     sheetBody.innerHTML = `
       <div class="d-head">
         <div class="d-badge" style="background:var(--ink)">➜</div>
-        <div><div class="d-title">Directions</div><div class="d-sub">Fastest way on runs and lifts</div></div>
+        <div><div class="d-title">Directions</div><div class="d-sub">${r ? esc(summary) : 'Fastest way on runs and lifts'}</div></div>
       </div>
       <div class="rt-ends">${endRow('from', route.from)}${endRow('to', route.to)}</div>
       <label class="rt-avoid"><input type="checkbox" id="rt-avoid" ${route.avoidBlack ? 'checked' : ''}> Avoid black runs and freeride routes</label>
@@ -1224,13 +1263,13 @@
   function frameBbox([w, s, e, n]) {
     // Frame the area in the part of the screen the details panel leaves free.
     const phone = window.innerWidth < 760;
-    const cam = map.cameraForBounds([[w, s], [e, n]], {
-      padding: phone ? { top: 130, bottom: window.innerHeight * 0.6 + 20, left: 30, right: 30 }
-                     : { top: 110, bottom: 60, left: 60, right: 440 },
-      bearing: map.getBearing(), pitch: 0,
-    });
+    const open = sheet.classList.contains('open');
+    const sheetH = !open ? 0 : sheet.classList.contains('collapsed') ? sheet.offsetHeight : window.innerHeight * 0.6;
+    const pad = phone ? { top: 150, bottom: sheetH + 30, left: 30, right: 30 }
+                      : { top: 110, bottom: 60, left: 60, right: open && !sheet.classList.contains('collapsed') ? 440 : 80 };
+    const cam = map.cameraForBounds([[w, s], [e, n]], { padding: pad, bearing: map.getBearing(), pitch: 0 });
     const zoom = Math.min(15.5, (cam ? cam.zoom : 14) - 0.3);
-    const offset = phone ? [0, -window.innerHeight * 0.22] : [-190, 0];
+    const offset = [(pad.left - pad.right) / 2, (pad.top - pad.bottom) / 2];
     map.flyTo({ center: [(w + e) / 2, (s + n) / 2], zoom, offset, pitch: map.getPitch() || 0, bearing: map.getBearing(), essential: true });
   }
 
@@ -1248,8 +1287,8 @@
       return;
     }
     if (r.type === 'route') {
-      frameBbox(r.g.bbox);
       selectRoute(r.g);
+      frameBbox(r.g.bbox);
       return;
     }
     if (r.type === 'place') {
@@ -1263,8 +1302,8 @@
       }
       return;
     }
-    frameBbox(r.g.bbox);
     select(r.type, r.g.p);
+    frameBbox(r.g.bbox);
   }
 
   searchInput.addEventListener('input', onSearchInput);
@@ -1285,7 +1324,12 @@
     if (placeMarker) { placeMarker.remove(); placeMarker = null; }
     searchInput.focus();
   });
-  map.on('movestart', (e) => { if (e.originalEvent) resultsEl.hidden = true; });
+  map.on('movestart', (e) => {
+    if (!e.originalEvent) return;
+    resultsEl.hidden = true;
+    // Panning the map with directions open on a phone: get the panel out of the way.
+    if (window.innerWidth < 760 && sheet.classList.contains('routing') && !route.picking) setCollapsed(true, false);
+  });
 
   // ---------- Collapsible legend (choice remembered on this device) ----------
   const legend = document.getElementById('legend');
@@ -1474,6 +1518,7 @@
   function openOffline() {
     closeSheet();
     offlineOpen = true;
+    setCollapsed(false);
     sheet.classList.add('open', 'offline');
     sheet.setAttribute('aria-hidden', 'false');
     renderOffline();

@@ -3,7 +3,7 @@
  * - Map tiles you look at are kept in a small rolling cache.
  * - "Download map" (in the app) stores the whole ski area in its own cache, which is never trimmed.
  */
-const VERSION = 'v11';
+const VERSION = 'v14';
 const APP_CACHE = `app-${VERSION}`;
 const AREA_CACHE = 'offline-area'; // filled by the page's "Download map" button
 const RECENT_CACHE = 'tiles-recent';
