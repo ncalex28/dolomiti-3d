@@ -1287,6 +1287,17 @@
   });
   map.on('movestart', (e) => { if (e.originalEvent) resultsEl.hidden = true; });
 
+  // ---------- Collapsible legend (choice remembered on this device) ----------
+  const legend = document.getElementById('legend');
+  const legendToggle = document.getElementById('legend-toggle');
+  function setLegend(collapsed) {
+    legend.classList.toggle('collapsed', collapsed);
+    legendToggle.setAttribute('aria-expanded', String(!collapsed));
+    try { localStorage.setItem('legendCollapsed', collapsed ? '1' : '0'); } catch { /* private mode */ }
+  }
+  legendToggle.addEventListener('click', () => setLegend(!legend.classList.contains('collapsed')));
+  try { if (localStorage.getItem('legendCollapsed') === '1') setLegend(true); } catch { /* private mode */ }
+
   // ---------- Offline app: install + download the ski area ----------
   const offlineBtn = document.getElementById('btn-offline');
   const AREA = { w: 11.30, s: 46.15, e: 12.50, n: 46.88 };

@@ -59,7 +59,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-syst
 
 .toolbar {
   position: absolute; top: calc(62px + var(--safe-top)); left: 10px;
-  display: flex; gap: 6px;
+  display: flex; flex-wrap: wrap; gap: 6px; max-width: calc(100% - 70px);
 }
 .tool {
   border: 0; border-radius: 18px; padding: 8px 14px;
@@ -84,11 +84,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-syst
 
 .legend {
   position: absolute; left: 10px; bottom: calc(30px + var(--safe-bottom));
-  display: flex; flex-wrap: wrap; gap: 4px 10px; max-width: 230px;
-  padding: 7px 10px; border-radius: 10px;
+  display: flex; align-items: flex-start; gap: 8px; max-width: 280px;
+  padding: 6px 10px 6px 6px; border-radius: 10px;
   background: var(--panel); border: 1px solid var(--line); font-size: 12px; box-shadow: var(--shadow);
 }
-.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend-items { display: flex; flex-wrap: wrap; gap: 4px 10px; max-width: 230px; padding-top: 2px; }
+.legend-items span { display: inline-flex; align-items: center; gap: 5px; }
+.legend-toggle {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; border: 0; border-radius: 7px;
+  background: var(--tile); color: var(--ink); font: inherit; font-size: 12px; font-weight: 700; padding: 3px 7px; cursor: pointer;
+}
+.legend-toggle b { font-size: 10px; transition: transform .2s; }
+.legend.collapsed { padding: 4px; }
+.legend.collapsed .legend-items { display: none; }
+.legend.collapsed .legend-toggle b { transform: rotate(-90deg); }
 .legend i { display: inline-block; width: 16px; height: 4px; border-radius: 2px; }
 .legend i.dash { background: repeating-linear-gradient(90deg, var(--freeride) 0 4px, transparent 4px 7px) !important; }
 .legend i.lift { height: 3px; background: var(--lift); position: relative; }
@@ -202,8 +211,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-syst
 
 /* Offline app */
 .offline-bubble {
-  position: absolute; right: 10px; top: calc(196px + var(--safe-top)); z-index: 3;
-  border: 1px solid var(--line); border-radius: 16px; padding: 6px 11px;
+  border: 1px solid var(--line); border-radius: 18px; padding: 7px 12px;
   background: var(--panel); color: var(--ink); font: inherit; font-size: 12px; font-weight: 700;
   box-shadow: var(--shadow); cursor: pointer; white-space: nowrap;
 }
@@ -218,3 +226,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-syst
 .o-row { display: flex; gap: 8px; margin-top: 10px; }
 .o-btn { flex: 1; border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 12px; padding: 9px; font: inherit; font-weight: 700; cursor: pointer; }
 .o-link { border: 0; background: none; color: #2f6fa8; font: inherit; font-size: 13px; padding: 6px 0; cursor: pointer; }
+
+/* On narrow phones the toolbar wraps to a second row (offline bubble), so drop the chips below it. */
+@media (max-width: 520px) {
+  .on-chip, .pick-hint { top: calc(150px + var(--safe-top)); }
+  /* Keep the legend clear of the two-line attribution. */
+  .legend { bottom: calc(58px + var(--safe-bottom)); }
+}
