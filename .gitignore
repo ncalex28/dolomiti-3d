@@ -1,5 +1,3 @@
 .claude/
 __pycache__/
 *.gz
-snow-sample.html
-js/snow-sample.js
