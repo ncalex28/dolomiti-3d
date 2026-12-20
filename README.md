@@ -10,6 +10,8 @@ Search finds trails, lifts and ski tours such as the Sella Ronda offline, from t
 
 Live at https://ncalex28.github.io/dolomiti-3d/
 
+**Offline app:** the "Get offline app" bubble explains how to add the map to the home screen (an install button on Android/Chrome, Share → Add to Home Screen on iPhone). It can also save the whole ski area on the device (about 80 MB: 3D terrain, base map, trails, huts). After that, the map, details, directions and GPS location work with no signal. Place search and satellite still need internet. On iPhone, save the map from the home-screen app, because Safari and home-screen apps keep separate storage.
+
 ## Run locally
 
 ```
@@ -20,7 +22,9 @@ Open http://127.0.0.1:8765. Location works on localhost; on a phone the site mus
 
 ## Files
 
-- `index.html`, `css/app.css`, `js/app.js`: the app (MapLibre GL JS, loaded from unpkg)
+- `index.html`, `css/app.css`, `js/app.js`: the app
+- `sw.js`, `manifest.webmanifest`, `icons/`: offline support and home-screen install (`tools/make_icons.py` draws the icons)
+- `vendor/maplibre-gl-5.24.2/`: MapLibre GL JS (BSD-3-Clause, license included), bundled so the app works offline
 - `data/runs.geojson`, `data/lifts.geojson`: Superski-area runs and lifts (~1.8 MB)
 - `data/food.geojson`: on-mountain huts, restaurants, cafés and bars (~0.1 MB)
 - `tools/extract_superski.py`: rebuilds the run and lift files from OpenSkiMap exports

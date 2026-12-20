@@ -199,3 +199,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; font-family: -apple-syst
   background: #ffd84d; color: #3a3000; border-radius: 18px; padding: 8px 14px; font-weight: 700; font-size: 14px; box-shadow: var(--shadow);
   pointer-events: none;
 }
+
+/* Offline app */
+.offline-bubble {
+  position: absolute; right: 10px; top: calc(196px + var(--safe-top)); z-index: 3;
+  border: 1px solid var(--line); border-radius: 16px; padding: 6px 11px;
+  background: var(--panel); color: var(--ink); font: inherit; font-size: 12px; font-weight: 700;
+  box-shadow: var(--shadow); cursor: pointer; white-space: nowrap;
+}
+.offline-bubble:active { transform: scale(0.96); }
+.o-h { margin: 16px 0 6px; font-size: 14px; }
+.o-text { font-size: 13px; color: var(--ink-soft); margin: 6px 0 0; line-height: 1.4; }
+.o-ok { font-size: 14px; font-weight: 700; color: #2f7a46; margin: 6px 0 0; }
+.o-steps { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.6; }
+.o-ico { display: inline-block; border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; font-size: 12px; }
+.o-bar { height: 10px; border-radius: 5px; background: var(--tile); overflow: hidden; margin-top: 8px; }
+.o-bar i { display: block; height: 100%; background: var(--ink); transition: width .3s; }
+.o-row { display: flex; gap: 8px; margin-top: 10px; }
+.o-btn { flex: 1; border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 12px; padding: 9px; font: inherit; font-weight: 700; cursor: pointer; }
+.o-link { border: 0; background: none; color: #2f6fa8; font: inherit; font-size: 13px; padding: 6px 0; cursor: pointer; }

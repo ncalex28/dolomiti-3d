@@ -32,6 +32,8 @@
     drag_lift: 'Drag lift', rope_tow: 'Rope tow', magic_carpet: 'Magic carpet',
   };
   const TERRAIN_EXAGGERATION = 1.3;
+  // Terrain detail level. z12 (about 13 m per pixel) looks the same in 3D as z13 at a quarter of the download.
+  const DEM_MAXZOOM = 12;
   const START = { center: [11.80, 46.53], zoom: 11.3, pitch: 62, bearing: -25 }; // Sella Ronda
 
   // Painted winter palette for the default "Map" view.
@@ -69,12 +71,12 @@
       },
       // Two DEM sources on the same tiles: MapLibre recommends separate sources for terrain and hillshade.
       dem: {
-        type: 'raster-dem', encoding: 'terrarium', tileSize: 512, maxzoom: 13,
+        type: 'raster-dem', encoding: 'terrarium', tileSize: 512, maxzoom: DEM_MAXZOOM,
         tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
         attribution: '<a href="https://mapterhorn.com/attribution">© Mapterhorn</a>',
       },
       hillshadeDem: {
-        type: 'raster-dem', encoding: 'terrarium', tileSize: 512, maxzoom: 13,
+        type: 'raster-dem', encoding: 'terrarium', tileSize: 512, maxzoom: DEM_MAXZOOM,
         tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
       },
       omt: {
@@ -456,6 +458,8 @@
   function closeSheet() {
     clearRoute();
     current = null;
+    offlineOpen = false;
+    sheet.classList.remove('offline');
     sheet.classList.remove('open');
     sheet.setAttribute('aria-hidden', 'true');
     for (const id of ['selected-glow', 'selected-line', 'selected-lift', 'selected-lift-line']) map.setFilter(id, ['==', ['get', 'id'], '']);
@@ -1282,6 +1286,203 @@
     searchInput.focus();
   });
   map.on('movestart', (e) => { if (e.originalEvent) resultsEl.hidden = true; });
+
+  // ---------- Offline app: install + download the ski area ----------
+  const offlineBtn = document.getElementById('btn-offline');
+  const AREA = { w: 11.30, s: 46.15, e: 12.50, n: 46.88 };
+  const AREA_CACHE = 'offline-area';
+  const FONT_RANGES = ['0-255', '256-511', '512-767', '8192-8447'];
+  const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let installPrompt = null;
+  let dl = { running: false, done: 0, total: 0, bytes: 0, failed: 0 };
+  let offlineOpen = false;
+
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Offline support unavailable', err));
+  }
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    installPrompt = e;
+    if (offlineOpen) renderOffline();
+  });
+  window.addEventListener('appinstalled', () => { installPrompt = null; if (offlineOpen) renderOffline(); });
+
+  const saved = () => { try { return JSON.parse(localStorage.getItem('offlineArea') || 'null'); } catch { return null; } };
+  function updateBubble() {
+    const ready = standalone() && saved();
+    offlineBtn.hidden = !('caches' in window) || !!ready;
+    offlineBtn.textContent = standalone() ? '⬇ Save map offline' : '⬇ Get offline app';
+  }
+
+  // Same rule as sw.js, so the worker finds the tiles saved here.
+  function cacheKey(url) {
+    const u = new URL(url);
+    const m = u.hostname === 'tiles.openfreemap.org' && u.pathname.match(/^\/planet\/[^/]+\/(\d+\/\d+\/\d+\.pbf)$/);
+    return m ? `https://tiles.openfreemap.org/planet/any/${m[1]}` : u.origin + u.pathname;
+  }
+
+  const lon2x = (lon, z) => Math.floor(((lon + 180) / 360) * 2 ** z);
+  const lat2y = (lat, z) => {
+    const r = (lat * Math.PI) / 180;
+    return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** z);
+  };
+  function areaTiles(z) {
+    const out = [];
+    for (let x = lon2x(AREA.w, z); x <= lon2x(AREA.e, z); x++) {
+      for (let y = lat2y(AREA.n, z); y <= lat2y(AREA.s, z); y++) out.push([z, x, y]);
+    }
+    return out;
+  }
+  // Street-level (z14) map tiles only where there are runs, lifts or huts: the rest of the area at z13.
+  function skiTiles(z) {
+    const set = new Set();
+    const addPt = ([lon, lat]) => set.add(`${lon2x(lon, z)}/${lat2y(lat, z)}`);
+    for (const it of index || []) {
+      for (const line of it.lines) {
+        for (let i = 0; i < line.length; i++) {
+          addPt(line[i]);
+          if (i && metres(line[i - 1], line[i]) > 500) { // fill long lift spans
+            const n = Math.ceil(metres(line[i - 1], line[i]) / 500);
+            for (let k = 1; k < n; k++) addPt([line[i - 1][0] + ((line[i][0] - line[i - 1][0]) * k) / n, line[i - 1][1] + ((line[i][1] - line[i - 1][1]) * k) / n]);
+          }
+        }
+      }
+    }
+    for (const f of foodItems) addPt(f.lngLat);
+    return [...set].map((k) => [z, ...k.split('/').map(Number)]);
+  }
+
+  async function tileUrls() {
+    const tj = await (await fetch('https://tiles.openfreemap.org/planet')).json();
+    const vec = tj.tiles[0];
+    const urls = [];
+    for (let z = 6; z <= 13; z++) for (const [, x, y] of areaTiles(z)) urls.push(vec.replace('{z}', z).replace('{x}', x).replace('{y}', y));
+    for (const [, x, y] of skiTiles(14)) urls.push(vec.replace('{z}', 14).replace('{x}', x).replace('{y}', y));
+    for (let z = 6; z <= DEM_MAXZOOM; z++) for (const [, x, y] of areaTiles(z)) urls.push(`https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`);
+    for (const font of [...FONT, ...FONT_REG]) {
+      for (const r of FONT_RANGES) urls.push(`https://tiles.openfreemap.org/fonts/${encodeURIComponent(font)}/${r}.pbf`);
+    }
+    return urls;
+  }
+
+  async function downloadArea() {
+    if (dl.running) return;
+    if (navigator.onLine === false) { alert('Connect to the internet (Wi-Fi is best) to download the map.'); return; }
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    dl = { running: true, done: 0, total: 0, bytes: 0, failed: 0 };
+    renderOffline();
+    try {
+      const urls = await tileUrls();
+      dl.total = urls.length;
+      const cache = await caches.open(AREA_CACHE);
+      let next = 0;
+      const worker = async () => {
+        while (next < urls.length && dl.running) {
+          const url = urls[next++];
+          const key = cacheKey(url);
+          try {
+            const have = await cache.match(key);
+            if (have) { dl.bytes += Number(have.headers.get('content-length')) || 0; }
+            else {
+              const res = await fetch(url, { cache: 'no-store' });
+              if (res.ok) {
+                const blob = await res.blob();
+                dl.bytes += blob.size;
+                await cache.put(key, new Response(blob, { headers: { 'content-type': res.headers.get('content-type') || '', 'content-length': String(blob.size) } }));
+              } else if (res.status !== 204 && res.status !== 404) dl.failed++;
+            }
+          } catch { dl.failed++; }
+          dl.done++;
+          if (dl.done % 25 === 0) renderOffline();
+        }
+      };
+      await Promise.all(Array.from({ length: 6 }, worker));
+      if (dl.running) {
+        localStorage.setItem('offlineArea', JSON.stringify({ date: Date.now(), bytes: dl.bytes, failed: dl.failed }));
+      }
+    } catch (err) {
+      console.error(err);
+      dl.failed = -1;
+    }
+    dl.running = false;
+    renderOffline();
+    updateBubble();
+  }
+
+  async function removeArea() {
+    dl.running = false;
+    await caches.delete(AREA_CACHE);
+    localStorage.removeItem('offlineArea');
+    renderOffline();
+    updateBubble();
+  }
+
+  const fmtMB = (b) => `${Math.max(1, Math.round(b / 1e6))} MB`;
+
+  function renderOffline() {
+    if (!offlineOpen) return;
+    const s = saved();
+    let install;
+    if (standalone()) install = '<p class="o-ok">✓ Installed on this device</p>';
+    else if (installPrompt) install = '<button class="d-go" data-act="install">Install app</button>';
+    else if (isIOS) {
+      install = `<ol class="o-steps"><li>Tap the <b>Share</b> button <span class="o-ico">⬆︎</span> in Safari</li>
+        <li>Choose <b>Add to Home Screen</b></li><li>Open <b>Dolomiti Ski</b> from your home screen, then come back here for step 2</li></ol>`;
+    } else {
+      install = '<p class="o-text">Open your browser menu (⋮) and choose <b>Install app</b> or <b>Add to Home screen</b>. If you don\'t see it, open this page in Chrome.</p>';
+    }
+    let area;
+    if (dl.running) {
+      const pct = dl.total ? Math.round((dl.done / dl.total) * 100) : 0;
+      area = `<div class="o-bar"><i style="width:${pct}%"></i></div>
+        <p class="o-text">${dl.total ? `Saving… ${pct}% · ${fmtMB(dl.bytes)}` : 'Preparing…'} Keep this screen open.</p>
+        <button class="o-link" data-act="cancel">Cancel</button>`;
+    } else if (s) {
+      area = `<p class="o-ok">✓ Map saved ${new Date(s.date).toLocaleDateString()} · ${fmtMB(s.bytes)}</p>
+        ${s.failed > 0 ? `<p class="o-text">${s.failed} pieces failed. Tap Update to retry.</p>` : ''}
+        <div class="o-row"><button class="o-btn" data-act="download">Update</button><button class="o-btn" data-act="remove">Remove</button></div>`;
+    } else {
+      area = `${dl.failed === -1 ? '<p class="rt-msg">The download stopped. Check your connection and try again.</p>' : ''}
+        <button class="d-go" data-act="download">Download ski area map (about 80 MB)</button>
+        <p class="o-text">Wi-Fi recommended. Takes a few minutes.</p>`;
+    }
+    sheetBody.innerHTML = `
+      <div class="d-head">
+        <div class="d-badge" style="background:var(--ink)">⬇</div>
+        <div><div class="d-title">Offline app</div><div class="d-sub">Use the map with no signal on the mountain</div></div>
+      </div>
+      <h4 class="o-h">1. Add it to your home screen</h4>
+      ${install}
+      <h4 class="o-h">2. Save the map on this device</h4>
+      ${isIOS && !standalone() ? '<p class="o-text">On iPhone, do this from the home-screen app: Safari and the home-screen app keep separate storage.</p>' : ''}
+      ${area}
+      <div class="d-note">Works offline: 3D map, trails, lifts, huts, details, directions and your location (GPS works without signal). Needs internet: place search and satellite view.</div>`;
+  }
+
+  function openOffline() {
+    closeSheet();
+    offlineOpen = true;
+    sheet.classList.add('open', 'offline');
+    sheet.setAttribute('aria-hidden', 'false');
+    renderOffline();
+  }
+  offlineBtn.addEventListener('click', openOffline);
+  sheetBody.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (!btn || !offlineOpen) return;
+    const act = btn.dataset.act;
+    if (act === 'install' && installPrompt) {
+      installPrompt.prompt();
+      await installPrompt.userChoice.catch(() => {});
+      installPrompt = null;
+      renderOffline();
+    }
+    if (act === 'download') downloadArea();
+    if (act === 'cancel') { dl.running = false; renderOffline(); }
+    if (act === 'remove') removeArea();
+  });
+  updateBubble();
 
   // ---------- Startup ----------
   map.on('load', () => {
