@@ -1,4 +1,4 @@
-/* Dolomiti 3D ski map: terrain, trails, lifts, details on tap, live location, search. */
+/* Dolomiti 3D ski map: terrain, trails, lifts, huts, details on tap, live location, search, directions. */
 (() => {
   'use strict';
 
@@ -83,6 +83,8 @@
       },
       runs: { type: 'geojson', data: 'data/runs.geojson', attribution: 'Trails: <a href="https://openskimap.org">OpenSkiMap</a> (ODbL)' },
       lifts: { type: 'geojson', data: 'data/lifts.geojson' },
+      food: { type: 'geojson', data: 'data/food.geojson', attribution: 'Huts: © OpenStreetMap' },
+      route: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
     },
     terrain: { source: 'dem', exaggeration: TERRAIN_EXAGGERATION },
     // Soft, hazy winter sky that fades into the paper color.
@@ -150,6 +152,15 @@
       { id: 'selected-lift-line', type: 'line', source: 'lifts', filter: ['==', ['get', 'id'], ''],
         paint: { 'line-color': LIFT_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2, 16, 4] } },
 
+      // Directions: the route drawn over everything else.
+      { id: 'route-glow', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#ffd84d', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 8, 16, 18], 'line-opacity': 0.95 } },
+      { id: 'route-line', type: 'line', source: 'route', filter: ['!=', ['get', 'type'], 'walk'],
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 16, 7] } },
+      { id: 'route-walk', type: 'line', source: 'route', filter: ['==', ['get', 'type'], 'walk'],
+        paint: { 'line-color': PAINT.ink, 'line-dasharray': [1, 1.2], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2, 16, 4] } },
+
       // Invisible fat lines so trails are easy to tap with a finger.
       { id: 'run-hit', type: 'line', source: 'runs', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 22 } },
       { id: 'lift-hit', type: 'line', source: 'lifts', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 22 } },
@@ -194,6 +205,16 @@
           'text-color': diffColor,
           'text-halo-color': '#ffffff', 'text-halo-width': 1.8,
         } },
+      // Huts, restaurants, cafés and bars on the mountain. Icons are drawn on demand (see makeIcon).
+      { id: 'food', type: 'symbol', source: 'food', minzoom: 11.5,
+        layout: {
+          'icon-image': ['concat', 'food-', ['get', 'kind']],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 11.5, 0.7, 15, 1],
+          'icon-padding': 1,
+          'text-field': ['step', ['zoom'], '', 14, ['get', 'name']],
+          'text-font': FONT_REG, 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0, 1.1], 'text-optional': true,
+        },
+        paint: { 'text-color': '#6b4128', 'text-halo-color': '#fff', 'text-halo-width': 1.4 } },
     ],
   };
 
@@ -216,6 +237,36 @@
   });
   map.addControl(geolocate, 'top-right');
   map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
+
+  // ---------- Food & drink icons, drawn on a canvas when the map first asks for them ----------
+  const FOOD = {
+    restaurant: { emoji: '🍴', bg: '#9b6a43', label: 'Restaurant' },
+    cafe: { emoji: '☕', bg: '#7a5a8c', label: 'Café' },
+    bar: { emoji: '🍺', bg: '#b0772a', label: 'Bar' },
+    hut: { emoji: '🏠', bg: '#5f7f66', label: 'Mountain hut' },
+  };
+  function makeIcon({ emoji, bg }) {
+    const px = 2, size = 26 * px;
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d');
+    g.beginPath();
+    g.arc(size / 2, size / 2, size / 2 - 2 * px, 0, Math.PI * 2);
+    g.fillStyle = bg;
+    g.fill();
+    g.lineWidth = 2 * px;
+    g.strokeStyle = '#fff';
+    g.stroke();
+    g.font = `${13 * px}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(emoji, size / 2, size / 2 + px);
+    return g.getImageData(0, 0, size, size);
+  }
+  map.on('styleimagemissing', (e) => {
+    const kind = e.id.startsWith('food-') && FOOD[e.id.slice(5)];
+    if (kind && !map.hasImage(e.id)) map.addImage(e.id, makeIcon(kind), { pixelRatio: 2 });
+  });
 
   // ---------- Base layer + 2D/3D toggles ----------
   const MAP_LAYERS = ['map-town', 'map-rock', 'map-wood', 'map-hillshade', 'map-water', 'map-roads', 'map-buildings'];
@@ -292,6 +343,7 @@
       <div class="d-grid">${stats.join('')}</div>
       ${profileSvg(p.profile)}
       ${tags.length ? `<div class="d-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+      ${goButton()}
       <div class="d-note">Trail data from OpenSkiMap / OpenStreetMap. Slope % is computed from terrain data and approximate. Check the official Dolomiti Superski app for today's open/closed status.</div>`;
   }
 
@@ -318,7 +370,34 @@
       </div>
       <div class="d-grid">${stats.join('')}</div>
       ${tags.length ? `<div class="d-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+      ${goButton()}
       <div class="d-note">Lift data from OpenSkiMap / OpenStreetMap.</div>`;
+  }
+
+  const goButton = () => '<button class="d-go" data-act="go">➜ Directions here</button>';
+
+  function foodHtml(p) {
+    const k = FOOD[p.kind] || FOOD.restaurant;
+    const sub = [p.kind === 'hut' ? (p.hutType || k.label) : k.label, p.ele ? `${p.ele} m` : '', p.cuisine]
+      .filter(Boolean).map(esc).join(' · ');
+    const rows = [];
+    if (p.hours) rows.push(`<div class="f-row"><span>Hours</span><b>${esc(p.hours)}</b></div>`);
+    if (p.phone) rows.push(`<div class="f-row"><span>Phone</span><a href="tel:${esc(p.phone.replace(/[^+\d]/g, ''))}">${esc(p.phone)}</a></div>`);
+    if (p.website && /^https?:\/\//.test(p.website)) {
+      const host = p.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/.*$/, '');
+      rows.push(`<div class="f-row"><span>Website</span><a href="${esc(p.website)}" target="_blank" rel="noopener">${esc(host)}</a></div>`);
+    }
+    const tags = p.terrace ? '<div class="d-tags"><span>Sun terrace</span></div>' : '';
+    return `
+      <div class="d-head">
+        <div class="d-badge" style="background:${k.bg}">${k.emoji}</div>
+        <div><div class="d-title">${esc(p.name)}</div><div class="d-sub">${sub}</div></div>
+      </div>
+      ${p.description ? `<p class="f-desc">${esc(p.description)}</p>` : ''}
+      ${rows.length ? `<div class="f-rows">${rows.join('')}</div>` : ''}
+      ${tags}
+      ${goButton()}
+      <div class="d-note">From OpenStreetMap. Opening hours may be out of date, especially between seasons.</div>`;
   }
 
   // GeoJSON sources stringify nested arrays in rendered features, so parse them back.
@@ -334,6 +413,8 @@
   // A whole ski tour (e.g. Sella Ronda orange): highlight every run on it.
   const routeFilter = (name) => ['in', name, ['coalesce', ['get', 'routes'], ['literal', []]]];
   function selectRoute(g) {
+    clearRoute();
+    current = null;
     map.setFilter('selected-glow', routeFilter(g.name));
     map.setFilter('selected-line', routeFilter(g.name));
     map.setFilter('selected-lift', ['==', ['get', 'id'], '']);
@@ -358,36 +439,56 @@
     sheet.scrollTop = 0;
   }
 
+  let current = null; // what the details sheet shows: { kind, p }
   function select(kind, p) {
+    clearRoute();
+    current = { kind, p };
     map.setFilter('selected-glow', ['==', ['get', 'id'], kind === 'run' ? p.id : '']);
     map.setFilter('selected-line', ['==', ['get', 'id'], kind === 'run' ? p.id : '']);
     map.setFilter('selected-lift', ['==', ['get', 'id'], kind === 'lift' ? p.id : '']);
     map.setFilter('selected-lift-line', ['==', ['get', 'id'], kind === 'lift' ? p.id : '']);
-    sheetBody.innerHTML = kind === 'run' ? runHtml(p) : liftHtml(p);
+    sheetBody.innerHTML = kind === 'run' ? runHtml(p) : kind === 'lift' ? liftHtml(p) : foodHtml(p);
     sheet.classList.add('open');
     sheet.setAttribute('aria-hidden', 'false');
     sheet.scrollTop = 0;
   }
 
   function closeSheet() {
+    clearRoute();
+    current = null;
     sheet.classList.remove('open');
     sheet.setAttribute('aria-hidden', 'true');
     for (const id of ['selected-glow', 'selected-line', 'selected-lift', 'selected-lift-line']) map.setFilter(id, ['==', ['get', 'id'], '']);
   }
 
-  map.on('click', (e) => {
+  // What is under a tap: a hut icon first, then the nearest run or lift.
+  function hitAt(point) {
     const r = 10; // extra finger tolerance (px) on top of the 22px hit lines
-    const box = [[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]];
+    const box = [[point.x - r, point.y - r], [point.x + r, point.y + r]];
+    const food = map.queryRenderedFeatures(box, { layers: ['food'] });
+    if (food.length) return { kind: 'food', p: props(food[0]) };
     const hits = map.queryRenderedFeatures(box, { layers: ['run-hit', 'lift-hit'] });
-    if (!hits.length) { closeSheet(); return; }
+    if (!hits.length) return null;
     // Prefer the feature closest to the tap point.
     let best = hits[0], bestD = Infinity;
     for (const f of hits) {
-      const d = distToFeaturePx(f, e.point);
+      const d = distToFeaturePx(f, point);
       if (d < bestD) { bestD = d; best = f; }
     }
-    select(best.layer.id === 'run-hit' ? 'run' : 'lift', props(best));
+    return { kind: best.layer.id === 'run-hit' ? 'run' : 'lift', p: props(best) };
+  }
+
+  map.on('click', (e) => {
+    const hit = hitAt(e.point);
+    if (route.picking) {
+      setEnd(route.picking, hit ? endFromThing(hit.kind, hit.p) : { kind: 'point', lngLat: [e.lngLat.lng, e.lngLat.lat], label: 'Point on map' });
+      return;
+    }
+    if (!hit) { closeSheet(); return; }
+    select(hit.kind, hit.p);
   });
+  map.on('mouseenter', 'food', () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', 'food', () => { map.getCanvas().style.cursor = ''; });
 
   map.on('mouseenter', 'run-hit', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'run-hit', () => { map.getCanvas().style.cursor = ''; });
@@ -419,13 +520,18 @@
   // ---------- "You're on" detection from live location ----------
   const chip = document.getElementById('on-chip');
   let index = null; // [{kind, p, lines, bbox}]
+  let foodItems = []; // [{kind: 'food', p, lngLat}]
+  const byId = new Map(); // run/lift id -> index item
   let chipTarget = null;
+  let lastFix = null; // latest GPS position, used as the default start for directions
 
   async function buildIndex() {
-    const [runs, lifts] = await Promise.all([
+    const [runs, lifts, food] = await Promise.all([
       fetch('data/runs.geojson').then((r) => r.json()),
       fetch('data/lifts.geojson').then((r) => r.json()),
+      fetch('data/food.geojson').then((r) => r.json()),
     ]);
+    foodItems = food.features.map((f) => ({ kind: 'food', p: f.properties, lngLat: f.geometry.coordinates }));
     const items = [];
     const add = (kind, f) => {
       const g = f.geometry;
@@ -436,6 +542,7 @@
     };
     runs.features.forEach((f) => add('run', f));
     lifts.features.forEach((f) => add('lift', f));
+    for (const it of items) byId.set(it.p.id, it);
     return items;
   }
 
@@ -455,8 +562,9 @@
   const ON_TRAIL_METRES = 35;
   geolocate.on('geolocate', onPosition);
   function onPosition(pos) {
-    if (!index) return;
     const { longitude: lon, latitude: lat, accuracy } = pos.coords;
+    lastFix = { lngLat: [lon, lat], time: Date.now() };
+    if (!index) return;
     const pad = 0.0006; // ~50 m bbox prefilter
     const limit = Math.max(ON_TRAIL_METRES, Math.min(accuracy || 0, 60));
     let best = null, bestD = Infinity;
@@ -488,7 +596,474 @@
     }
   });
 
-  // ---------- Search: trails and lifts (offline), places (online via Photon) ----------
+  // ---------- Directions over runs and lifts ----------
+  // The network: runs go downhill only, lifts go uphill (gondolas and cable cars can also be ridden down),
+  // and short walks (up to WALK_LINK_M) join nearby runs and lifts. Times are rough estimates.
+  const RUN_SPEED = { novice: 4.5, easy: 5, intermediate: 6, advanced: 6, expert: 5.5, extreme: 5, freeride: 4, unknown: 5 }; // m/s
+  const LIFT_SPEED = { gondola: 5, cable_car: 8, funicular: 6, chair_lift: 3.5, mixed_lift: 4, platter: 3, 't-bar': 3, 'j-bar': 3, drag_lift: 3, rope_tow: 2, magic_carpet: 1 };
+  const RIDE_DOWN = new Set(['gondola', 'cable_car', 'funicular', 'mixed_lift']);
+  const BLACK = new Set(['advanced', 'expert', 'extreme', 'freeride']);
+  const WALK_LINK_M = 40;
+  const WALK_SPEED = 1.1;
+  const WALK_PENALTY = 20; // seconds per change between runs/lifts, so routes don't hop around
+  const KX = 111320 * Math.cos((46.5 * Math.PI) / 180), KY = 110540;
+  const metres = (a, b) => Math.hypot((a[0] - b[0]) * KX, (a[1] - b[1]) * KY);
+  const CELL = 0.0006;
+  const cellKey = (x, y) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
+
+  let graph = null;
+  function buildGraph() {
+    const xy = []; // node coordinates
+    const adj = []; // node -> [{to, cost, f, type}]
+    const feats = []; // index items, by f
+    const grid = new Map(); // cell -> node ids
+    const addNode = (c, f) => {
+      xy.push(c); adj.push([]);
+      const id = xy.length - 1;
+      const k = cellKey(c[0], c[1]);
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k).push(id);
+      nodeF.push(f);
+      return id;
+    };
+    const nodeF = [];
+    for (const it of index) {
+      const f = feats.length;
+      feats.push(it);
+      let coords = it.lines[0];
+      const p = it.p;
+      if (it.kind === 'run') {
+        // OSM draws runs downhill; flip the few that are drawn the other way.
+        const prof = Array.isArray(p.profile) ? p.profile : (typeof p.profile === 'string' ? JSON.parse(p.profile) : null);
+        if (prof && prof.length > 1 && prof[0] < prof[prof.length - 1] - 5) coords = coords.slice().reverse();
+        const speed = RUN_SPEED[p.difficulty] || RUN_SPEED.unknown;
+        const ids = coords.map((c) => addNode(c, f));
+        for (let i = 0; i < ids.length - 1; i++) {
+          adj[ids[i]].push({ to: ids[i + 1], cost: metres(coords[i], coords[i + 1]) / speed, f, type: 'run' });
+        }
+        it.coords = coords;
+        it.nodes = ids;
+      } else {
+        if (p.bottom != null && p.top != null && p.bottom > p.top) coords = coords.slice().reverse();
+        const a = addNode(coords[0], f), b = addNode(coords[coords.length - 1], f);
+        const ride = p.duration || (p.length || metres(coords[0], coords[coords.length - 1])) / (LIFT_SPEED[p.liftType] || 3.5);
+        const wait = /drag|platter|bar|tow|carpet/.test(p.liftType || '') ? 60 : 120;
+        adj[a].push({ to: b, cost: ride + wait, f, type: 'lift' });
+        if (RIDE_DOWN.has(p.liftType)) adj[b].push({ to: a, cost: ride + wait, f, type: 'liftdown' });
+        it.coords = coords;
+        it.nodes = [a, b];
+      }
+    }
+    // Short walks between different runs/lifts: keep the closest node of each neighbour.
+    for (let n = 0; n < xy.length; n++) {
+      const [x, y] = xy[n];
+      const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+      const bestByF = new Map();
+      for (let i = -1; i <= 1; i++) {
+        for (let j = -1; j <= 1; j++) {
+          for (const m of grid.get(`${cx + i},${cy + j}`) || []) {
+            if (nodeF[m] === nodeF[n]) continue;
+            const d = metres(xy[n], xy[m]);
+            if (d > WALK_LINK_M) continue;
+            const prev = bestByF.get(nodeF[m]);
+            if (!prev || d < prev.d) bestByF.set(nodeF[m], { m, d });
+          }
+        }
+      }
+      for (const { m, d } of bestByF.values()) adj[n].push({ to: m, cost: WALK_PENALTY + d / WALK_SPEED, f: -1, type: 'walk', d });
+    }
+    return { xy, adj, feats, grid, nodeF };
+  }
+
+  // Nodes near a point: the nearest node of each run/lift within walking distance (widening if nothing is found).
+  // Walking time is part of the cost, so a nearby lift wins over a far one.
+  function nodesNear(lngLat, radii = [600, 1500]) {
+    for (const r of radii) {
+      const span = Math.ceil(r / (CELL * KX)) + 1;
+      const cx = Math.floor(lngLat[0] / CELL), cy = Math.floor(lngLat[1] / CELL);
+      const best = new Map();
+      for (let i = -span; i <= span; i++) {
+        for (let j = -span; j <= span; j++) {
+          for (const n of graph.grid.get(`${cx + i},${cy + j}`) || []) {
+            const d = metres(lngLat, graph.xy[n]);
+            if (d > r) continue;
+            const f = graph.nodeF[n];
+            const prev = best.get(f);
+            if (!prev || d < prev.d) best.set(f, { n, d });
+          }
+        }
+      }
+      if (best.size) return [...best.values()];
+    }
+    return [];
+  }
+
+  // Start/goal as {node: extra seconds} maps.
+  function endNodes(end, role) {
+    if (end.kind === 'run' || end.kind === 'lift') {
+      const it = byId.get(end.p.id);
+      if (it && it.nodes) {
+        if (role === 'to') return new Map([[it.nodes[0], 0]]); // top of a run, bottom of a lift
+        // Starting on a run or lift: anywhere along it (from its start).
+        return new Map([[it.nodes[0], 0]]);
+      }
+    }
+    const near = nodesNear(end.lngLat);
+    return new Map(near.map(({ n, d }) => [n, WALK_PENALTY + d / WALK_SPEED]));
+  }
+
+  // Dijkstra with a small binary heap.
+  function shortest(from, to, avoidBlack) {
+    const N = graph.xy.length;
+    const dist = new Float64Array(N).fill(Infinity);
+    const prev = new Int32Array(N).fill(-1);
+    const prevEdge = new Array(N);
+    const heap = [];
+    const push = (d, n) => {
+      heap.push([d, n]);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const pa = (i - 1) >> 1;
+        if (heap[pa][0] <= heap[i][0]) break;
+        [heap[pa], heap[i]] = [heap[i], heap[pa]];
+        i = pa;
+      }
+    };
+    const pop = () => {
+      const top = heap[0], last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let i = 0;
+        for (;;) {
+          const l = 2 * i + 1, r = l + 1;
+          let m = i;
+          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+          if (m === i) break;
+          [heap[m], heap[i]] = [heap[i], heap[m]];
+          i = m;
+        }
+      }
+      return top;
+    };
+    for (const [n, c] of from) { if (c < dist[n]) { dist[n] = c; push(c, n); } }
+    // If you're standing on a black run, you can still ski down that one.
+    let startF = -1, startC = Infinity;
+    for (const [n, c] of from) if (c < startC) { startC = c; startF = graph.nodeF[n]; }
+    if (startC > WALK_PENALTY + WALK_LINK_M / WALK_SPEED) startF = -1; // not actually on it
+    let best = Infinity, bestNode = -1;
+    while (heap.length) {
+      const [d, u] = pop();
+      if (d > dist[u]) continue;
+      if (d >= best) break;
+      if (to.has(u) && d + to.get(u) < best) { best = d + to.get(u); bestNode = u; }
+      for (const e of graph.adj[u]) {
+        if (avoidBlack && e.type === 'run' && e.f !== startF && BLACK.has(graph.feats[e.f].p.difficulty)) continue;
+        const nd = d + e.cost;
+        if (nd < dist[e.to]) { dist[e.to] = nd; prev[e.to] = u; prevEdge[e.to] = e; push(nd, e.to); }
+      }
+    }
+    if (bestNode < 0) return null;
+    const edges = [];
+    for (let n = bestNode; prev[n] >= 0; n = prev[n]) edges.push({ from: prev[n], ...prevEdge[n] });
+    edges.reverse();
+    return { time: best, edges, first: edges.length ? edges[0].from : bestNode, last: bestNode };
+  }
+
+  // Merge consecutive edges on the same run/lift into steps.
+  function toSteps(res) {
+    const steps = [];
+    for (const e of res.edges) {
+      const prev = steps[steps.length - 1];
+      const type = e.type === 'liftdown' ? 'lift' : e.type;
+      if (prev && prev.f === e.f && prev.type === type && type !== 'walk') {
+        prev.coords.push(graph.xy[e.to]);
+        prev.time += e.cost;
+        prev.m += metres(graph.xy[e.from], graph.xy[e.to]);
+      } else {
+        steps.push({ type, f: e.f, down: e.type === 'liftdown', coords: [graph.xy[e.from], graph.xy[e.to]], time: e.cost,
+          m: metres(graph.xy[e.from], graph.xy[e.to]) });
+      }
+    }
+    // Fold walks into one step between rides.
+    const out = [];
+    for (const st of steps) {
+      const prev = out[out.length - 1];
+      if (st.type === 'walk' && prev && prev.type === 'walk') {
+        prev.coords.push(st.coords[1]); prev.time += st.time; prev.m += st.m;
+      } else out.push(st);
+    }
+    return out;
+  }
+
+  // For the step list: join pieces of the same named run, and hide short connectors (< 120 m)
+  // and short walks (< 60 m). Hidden time is added to the next shown step, so the total stays right.
+  function listSteps(steps) {
+    const nameOf = (st) => (st.type === 'run' ? graph.feats[st.f].p.name || '' : '');
+    const merged = [];
+    for (const st of steps) {
+      const last = merged[merged.length - 1];
+      if (last && st.type === 'run' && last.type === 'run' && nameOf(st) && nameOf(st) === nameOf(last)) {
+        last.time += st.time; last.m += st.m; last.coords = last.coords.concat(st.coords);
+      } else if (last && st.type === 'walk' && st.m < 60) {
+        last.time += st.time; // tiny hop between pieces: keep merging across it
+      } else merged.push({ ...st });
+    }
+    const shown = [];
+    let carry = 0;
+    for (const st of merged) {
+      const tiny = (st.type === 'run' && st.m < 120) || (st.type === 'walk' && st.m < 60);
+      if (tiny && merged.length > 1) { carry += st.time; continue; }
+      st.time += carry;
+      carry = 0;
+      shown.push(st);
+    }
+    if (carry && shown.length) shown[shown.length - 1].time += carry;
+    return shown;
+  }
+
+  const route = { from: null, to: null, picking: null, avoidBlack: false, result: null, msg: '' };
+  let fromMarker = null, toMarker = null;
+  const pickHint = document.getElementById('pick-hint');
+
+  function thingLabel(kind, p) {
+    if (kind === 'food') return p.name;
+    if (kind === 'lift') return `${LIFT_LABEL[p.liftType] || 'Lift'} ${p.ref ? `${p.ref} ` : ''}${p.name || ''}`.trim();
+    return `${p.ref ? `${p.ref} ` : ''}${p.name || `Unnamed ${p.difficulty || ''} run`}`.trim();
+  }
+  function endFromThing(kind, p) {
+    if (kind === 'food') {
+      const it = foodItems.find((f) => f.p.id === p.id);
+      return { kind, p, lngLat: it ? it.lngLat : null, label: p.name };
+    }
+    const it = byId.get(p.id);
+    if (!graph && index) graph = buildGraph();
+    const c = it && it.coords ? it.coords[0] : (it ? it.lines[0][0] : null);
+    return { kind, p: it ? it.p : p, lngLat: c, label: thingLabel(kind, p) };
+  }
+
+  function markerEl(cls) {
+    // The pin shape is an inner element: MapLibre positions the outer one with a transform.
+    const el = document.createElement('div');
+    el.className = `rt-marker ${cls}`;
+    el.appendChild(document.createElement('i'));
+    return el;
+  }
+  function placeMarkers() {
+    if (fromMarker) { fromMarker.remove(); fromMarker = null; }
+    if (toMarker) { toMarker.remove(); toMarker = null; }
+    if (route.from && route.from.lngLat) fromMarker = new maplibregl.Marker({ element: markerEl('from') }).setLngLat(route.from.lngLat).addTo(map);
+    if (route.to && route.to.lngLat) toMarker = new maplibregl.Marker({ element: markerEl('to'), anchor: 'bottom' }).setLngLat(route.to.lngLat).addTo(map);
+  }
+
+  function openDirections(to) {
+    if (!index) return;
+    if (!graph) graph = buildGraph();
+    for (const id of ['selected-glow', 'selected-line', 'selected-lift', 'selected-lift-line']) map.setFilter(id, ['==', ['get', 'id'], '']);
+    current = null;
+    route.to = to || null;
+    route.result = null;
+    route.msg = '';
+    if (!route.from && lastFix && Date.now() - lastFix.time < 5 * 60e3) {
+      route.from = { kind: 'gps', lngLat: lastFix.lngLat, label: 'My location' };
+    }
+    route.picking = !route.to ? 'to' : (!route.from ? 'from' : null);
+    sheet.classList.add('open', 'routing');
+    sheet.setAttribute('aria-hidden', 'false');
+    compute();
+  }
+
+  function setEnd(role, end) {
+    if (!end || !end.lngLat) return;
+    route[role] = end;
+    route.picking = !route.from ? 'from' : (!route.to ? 'to' : null);
+    compute();
+  }
+
+  function useMyLocation() {
+    if (!navigator.geolocation) { route.msg = 'This device cannot share its location.'; renderDirections(); return; }
+    route.msg = 'Finding your location…';
+    renderDirections();
+    navigator.geolocation.getCurrentPosition((pos) => {
+      lastFix = { lngLat: [pos.coords.longitude, pos.coords.latitude], time: Date.now() };
+      route.msg = '';
+      setEnd('from', { kind: 'gps', lngLat: lastFix.lngLat, label: 'My location' });
+    }, (err) => {
+      route.msg = err.code === 1 ? 'Location permission was denied. Tap the map to choose a start instead.' : 'Could not get your location. Tap the map to choose a start instead.';
+      renderDirections();
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
+  }
+
+  function compute() {
+    route.result = null;
+    if (route.from && route.to) {
+      const from = endNodes(route.from, 'from');
+      const to = endNodes(route.to, 'to');
+      if (!from.size || !to.size) {
+        route.msg = !from.size ? 'The start is too far from any run or lift.' : 'The destination is too far from any run or lift.';
+      } else {
+        let res = shortest(from, to, route.avoidBlack);
+        let note = '';
+        if (!res && route.avoidBlack) {
+          res = shortest(from, to, false);
+          if (res) note = 'There is no way there without black runs, so this route uses some.';
+        }
+        if (res) {
+          route.result = { steps: toSteps(res), time: res.time, note };
+          route.msg = '';
+        } else {
+          route.msg = 'No connected route on runs and lifts. These areas may only be linked by ski bus or road.';
+        }
+      }
+    }
+    drawRoute();
+    placeMarkers();
+    renderDirections();
+    if (route.result) {
+      const pts = route.result.steps.flatMap((s) => s.coords);
+      if (route.from.lngLat) pts.push(route.from.lngLat);
+      if (route.to.lngLat) pts.push(route.to.lngLat);
+      frameBbox(bboxOf(pts));
+    }
+  }
+
+  function bboxOf(pts) {
+    let w = 180, s = 90, e = -180, n = -90;
+    for (const [x, y] of pts) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
+    return [w, s, e, n];
+  }
+
+  function stepColor(st) {
+    if (st.type === 'lift') return LIFT_COLOR;
+    if (st.type === 'walk') return PAINT.ink;
+    return COLORS[graph.feats[st.f].p.difficulty] || COLORS.unknown;
+  }
+
+  function drawRoute() {
+    const features = [];
+    if (route.result) {
+      for (const st of route.result.steps) {
+        features.push({ type: 'Feature', properties: { type: st.type, color: stepColor(st) }, geometry: { type: 'LineString', coordinates: st.coords } });
+      }
+      // Walk legs from the chosen points to the network.
+      const steps = route.result.steps;
+      if (steps.length && route.from.lngLat && metres(route.from.lngLat, steps[0].coords[0]) > 15) {
+        features.push({ type: 'Feature', properties: { type: 'walk', color: PAINT.ink }, geometry: { type: 'LineString', coordinates: [route.from.lngLat, steps[0].coords[0]] } });
+      }
+      const end = steps.length ? steps[steps.length - 1].coords.slice(-1)[0] : null;
+      if (end && route.to.lngLat && metres(route.to.lngLat, end) > 15) {
+        features.push({ type: 'Feature', properties: { type: 'walk', color: PAINT.ink }, geometry: { type: 'LineString', coordinates: [end, route.to.lngLat] } });
+      }
+    }
+    map.getSource('route').setData({ type: 'FeatureCollection', features });
+  }
+
+  const fmtTime = (s) => {
+    const m = Math.max(1, Math.round(s / 60));
+    return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+  };
+
+  function stepHtml(st, i) {
+    if (st.type === 'walk') {
+      return `<li data-step="${i}"><span class="rt-ico walk">🚶</span><span class="rt-txt"><b>Walk or skate ${Math.round(st.m)} m</b></span><span class="rt-t">${fmtTime(st.time)}</span></li>`;
+    }
+    const it = graph.feats[st.f];
+    const p = it.p;
+    if (st.type === 'lift') {
+      const what = st.down ? 'Ride down' : 'Ride up';
+      return `<li data-step="${i}"><span class="rt-ico" style="background:${LIFT_COLOR}">${p.ref ? esc(p.ref) : '🚡'}</span>
+        <span class="rt-txt"><b>${esc(thingLabel('lift', p))}</b><small>${what}${p.top && p.bottom ? ` · ${Math.abs(p.top - p.bottom)} m` : ''}</small></span><span class="rt-t">${fmtTime(st.time)}</span></li>`;
+    }
+    const color = COLORS[p.difficulty] || COLORS.unknown;
+    const diff = (DIFF_LABEL[p.difficulty] || 'Run').replace(/ \(.*\)/, '');
+    return `<li data-step="${i}"><span class="rt-ico" style="background:${color}">${p.ref ? esc(p.ref) : (SYMBOL[p.difficulty] || '•')}</span>
+      <span class="rt-txt"><b>${esc(p.name || `Unnamed ${diff.toLowerCase()} run`)}</b><small>${esc(diff)} · ${fmtLen(Math.round(st.m / 10) * 10)}</small></span><span class="rt-t">${fmtTime(st.time)}</span></li>`;
+  }
+
+  function endRow(role, end) {
+    const label = end ? esc(end.label) : (route.picking === role ? '<i>Tap the map, a run, lift or hut</i>' : '<i>Not set</i>');
+    const picking = route.picking === role;
+    const gps = role === 'from' ? '<button data-act="gps">My location</button>' : '';
+    return `<div class="rt-row${picking ? ' picking' : ''}"><span class="rt-dot ${role}"></span>
+      <div class="rt-end"><small>${role === 'from' ? 'From' : 'To'}</small><b>${label}</b></div>
+      ${gps}<button data-act="pick-${role}">${picking ? 'Tap map' : 'Change'}</button></div>`;
+  }
+
+  function renderDirections() {
+    const r = route.result;
+    let body = '';
+    if (r) {
+      const steps = listSteps(r.steps);
+      // Walks from the chosen points to the first lift/run and from the last one.
+      const first = r.steps.length ? r.steps[0].coords[0] : null;
+      const last = r.steps.length ? r.steps[r.steps.length - 1].coords.slice(-1)[0] : null;
+      const walk = (a, b) => ({ type: 'walk', m: metres(a, b), time: metres(a, b) / WALK_SPEED, coords: [a, b] });
+      if (first && route.from.lngLat && metres(route.from.lngLat, first) >= 60) steps.unshift(walk(route.from.lngLat, first));
+      if (last && route.to.lngLat && metres(last, route.to.lngLat) >= 60) steps.push(walk(last, route.to.lngLat));
+      r.shown = steps;
+      const lifts = r.steps.filter((st) => st.type === 'lift').length;
+      const skiM = r.steps.filter((st) => st.type === 'run').reduce((a, st) => a + st.m, 0);
+      body = `
+        <div class="d-grid">${stat(fmtTime(r.time), 'Est. time')}${stat(lifts, lifts === 1 ? 'Lift' : 'Lifts')}${stat(fmtLen(Math.round(skiM / 100) * 100), 'Skiing')}</div>
+        ${r.note ? `<p class="rt-msg">${esc(r.note)}</p>` : ''}
+        <ol class="rt-steps">${steps.map((st, i) => stepHtml(st, i)).join('')}</ol>`;
+    }
+    sheetBody.innerHTML = `
+      <div class="d-head">
+        <div class="d-badge" style="background:var(--ink)">➜</div>
+        <div><div class="d-title">Directions</div><div class="d-sub">Fastest way on runs and lifts</div></div>
+      </div>
+      <div class="rt-ends">${endRow('from', route.from)}${endRow('to', route.to)}</div>
+      <label class="rt-avoid"><input type="checkbox" id="rt-avoid" ${route.avoidBlack ? 'checked' : ''}> Avoid black runs and freeride routes</label>
+      ${route.msg ? `<p class="rt-msg">${esc(route.msg)}</p>` : ''}
+      ${body}
+      <div class="d-note">Times are estimates for a relaxed pace, including lift queues. The route doesn't know about today's closures, ski buses or walks longer than a few metres. Always follow piste signs.</div>`;
+    pickHint.hidden = !route.picking;
+    pickHint.textContent = route.picking === 'from' ? 'Tap your starting point' : 'Tap your destination';
+  }
+
+  function clearRoute() {
+    if (!sheet.classList.contains('routing')) return;
+    sheet.classList.remove('routing');
+    route.to = null;
+    route.result = null;
+    route.picking = null;
+    route.msg = '';
+    if (route.from && route.from.kind !== 'gps') route.from = null;
+    pickHint.hidden = true;
+    if (fromMarker) { fromMarker.remove(); fromMarker = null; }
+    if (toMarker) { toMarker.remove(); toMarker = null; }
+    if (map.getSource('route')) map.getSource('route').setData({ type: 'FeatureCollection', features: [] });
+  }
+
+  sheetBody.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (btn) {
+      const act = btn.dataset.act;
+      if (act === 'go' && current) openDirections(endFromThing(current.kind, current.p));
+      if (act === 'gps') useMyLocation();
+      if (act === 'pick-from' || act === 'pick-to') {
+        route.picking = act === 'pick-from' ? 'from' : 'to';
+        renderDirections();
+      }
+      return;
+    }
+    const li = e.target.closest('li[data-step]');
+    if (li && route.result) {
+      const st = (route.result.shown || [])[Number(li.dataset.step)];
+      if (st) frameBbox(bboxOf(st.coords));
+    }
+  });
+  sheetBody.addEventListener('change', (e) => {
+    if (e.target.id === 'rt-avoid') { route.avoidBlack = e.target.checked; compute(); }
+  });
+  document.getElementById('btn-route').addEventListener('click', () => {
+    if (sheet.classList.contains('routing')) { closeSheet(); return; }
+    clearRoute();
+    openDirections(current ? endFromThing(current.kind, current.p) : null);
+  });
+
+  // ---------- Search: trails, lifts and huts (offline), places (online via Photon) ----------
   const searchInput = document.getElementById('search');
   const searchClear = document.getElementById('search-clear');
   const resultsEl = document.getElementById('results');
@@ -535,6 +1110,10 @@
       }
     }
     searchRoutes = [...routes.values()].map((r) => ({ ...r, text: norm(r.name).replace(/sella ronda/, 'sella ronda sellaronda') }));
+    for (const f of foodItems) {
+      const [x, y] = f.lngLat;
+      groups.set(`food|${f.p.id}`, { kind: 'food', p: f.p, bbox: [x - 0.002, y - 0.0015, x + 0.002, y + 0.0015], len: 0, text: norm(f.p.name) });
+    }
     return [...groups.values()];
   }
 
@@ -568,6 +1147,12 @@
         <span class="r-text"><b>${esc(r.name)}</b><small>${esc(r.sub)}</small></span></li>`;
     }
     const p = r.g.p;
+    if (r.type === 'food') {
+      const k = FOOD[p.kind] || FOOD.restaurant;
+      const sub = [p.kind === 'hut' ? (p.hutType || k.label) : k.label, p.ele ? `${p.ele} m` : ''].filter(Boolean).join(' · ');
+      return `<li role="option" data-i="${i}"><span class="r-icon" style="background:${k.bg}">${k.emoji}</span>
+        <span class="r-text"><b>${esc(p.name)}</b><small>${esc(sub)}</small></span></li>`;
+    }
     const isRun = r.type === 'run';
     const color = isRun ? (COLORS[p.difficulty] || COLORS.unknown) : LIFT_COLOR;
     const title = p.name || (isRun ? `Run ${p.ref}` : `Lift ${p.ref}`);
@@ -651,6 +1236,13 @@
     // Drop any place search still in flight so it cannot reopen the list.
     clearTimeout(photonTimer);
     if (photonAbort) photonAbort.abort();
+    if (route.picking && r.type !== 'route') {
+      // Choosing a start or destination for directions.
+      setEnd(route.picking, r.type === 'place'
+        ? { kind: 'point', lngLat: r.center, label: r.name }
+        : endFromThing(r.type, r.g.p));
+      return;
+    }
     if (r.type === 'route') {
       frameBbox(r.g.bbox);
       selectRoute(r.g);
@@ -705,4 +1297,12 @@
   window.skimap = map;
   // Test the "you're on" chip without GPS: skimapSimulate(11.7353, 46.5539)
   window.skimapSimulate = (lon, lat, accuracy = 10) => onPosition({ coords: { longitude: lon, latitude: lat, accuracy } });
+  // Test directions between two points: skimapRoute([11.7585, 46.5535], [11.8569, 46.4870], true)
+  window.skimapRoute = (a, b, avoidBlack = false) => {
+    if (!graph) graph = buildGraph();
+    const res = shortest(endNodes({ kind: 'point', lngLat: a }, 'from'), endNodes({ kind: 'point', lngLat: b }, 'to'), avoidBlack);
+    if (!res) return null;
+    const label = (st) => (st.type === 'walk' ? `walk ${Math.round(st.m)} m` : thingLabel(st.type, graph.feats[st.f].p) + (st.type === 'run' ? ` (${graph.feats[st.f].p.difficulty})` : ''));
+    return { minutes: Math.round(res.time / 60), steps: listSteps(toSteps(res)).map(label) };
+  };
 })();
